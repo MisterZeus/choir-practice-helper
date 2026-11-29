@@ -89,3 +89,9 @@ input[type="range"] {
     padding-top: 15px;
     padding-bottom: 15px;
 }
+
+#backingVolumeControl[aria-disabled="true"] label,
+#backingVolumeControl[aria-disabled="true"] input {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
