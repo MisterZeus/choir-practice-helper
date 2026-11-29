@@ -6,6 +6,14 @@ body {
     margin: 0 auto;
 }
 
+[hidden] {
+    display: none !important;
+}
+
+#audioStatus {
+    color: #666;
+}
+
 .skip-link {
     position: absolute;
     left: -9999px;
