@@ -551,6 +551,7 @@ function createPanningControls() {
         return { voiceName, label: labels[index] || String(index + 1) }
     }).map(({ voiceName, label }, index) => {
         const row = document.createElement('div')
+        row.className = 'panControlRow'
         const leftLabel = document.createElement('span')
         leftLabel.textContent = `${label} Left`
 

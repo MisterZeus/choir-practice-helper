@@ -42,6 +42,21 @@ div {
     justify-content: center;
 }
 
+#trackVolumes,
+#panningControls {
+    flex-direction: column;
+}
+
+.trackControlRow,
+.panControlRow {
+    width: 100%;
+}
+
+.trackControlRow label {
+    min-width: 3rem;
+    text-align: center;
+}
+
 button {
     font-size: 3rem;
     margin: 5px;
