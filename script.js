@@ -113,6 +113,7 @@ function resetUiForNewSong() {
     isPlaying = false
     isPaused = true
     isSeeking = false
+    resumePlaybackAfterSeeking = false
 
     clearInterval(progressTimer)
     progressTimer = null
@@ -621,6 +622,7 @@ let sourceNodes = []
 let isPlaying = false
 let isPaused = true
 let isSeeking = false
+let resumePlaybackAfterSeeking = false
 let playhead = 0.0
 let playbackStartedAt = 0.0
 let progressTimer = null
@@ -866,6 +868,8 @@ function stop() {
         playhead = 0
         isPlaying = false
         isPaused = true
+        isSeeking = false
+        resumePlaybackAfterSeeking = false
         clearInterval(progressTimer)
         playPauseButton.textContent = '▶️'
         playPauseButton.setAttribute('aria-label', 'Play audio')
@@ -1330,8 +1334,12 @@ function updatePanningValues(...panValues) {
     })
 }
 
-function seekTrack(value) {
+function seekTrack(value, resumePlayback) {
     try {
+        if (resumePlayback === undefined) {
+            resumePlayback = isPlaying
+        }
+
         const percent = parseFloat(value)
         if (trackBuffers.length === 0) {
             return
@@ -1342,7 +1350,7 @@ function seekTrack(value) {
         if (!isNaN(duration) && duration > 0) {
             playhead = (percent / 100) * duration
 
-            if (isPlaying || (isSeeking && isPaused)) {
+            if (resumePlayback) {
                 startPlayback()
             } else {
                 updateTrackProgress()
@@ -1373,10 +1381,19 @@ function muteTrack(index) {
 }
 
 trackProgressSlider.addEventListener('input', (event) => {
-    isSeeking = true
-    pausePlayback()
+    if (!isSeeking) {
+        resumePlaybackAfterSeeking = isPlaying
+        isSeeking = true
+        pausePlayback()
+    }
     progressLabel.textContent = `${formatTime((event.target.value / 100) * getTrackDuration())} / ${formatTime(getTrackDuration())}`
-    seekTrack(event.target.value)
+    seekTrack(event.target.value, false)
+})
+
+trackProgressSlider.addEventListener('change', (event) => {
+    seekTrack(event.target.value, resumePlaybackAfterSeeking)
+    isSeeking = false
+    resumePlaybackAfterSeeking = false
 })
 
 if (speedControl) {
