@@ -97,7 +97,15 @@ function resetUiForNewSong() {
     presetButtons = []
     if (panPresets) { panPresets.style.display = 'none' }
 
-    if (backingVolumeControl) { backingVolumeControl.style.display = 'none' }
+    if (backingVolumeControl) {
+        backingVolumeControl.style.display = 'none'
+        if (typeof backingVolumeControl.setAttribute === 'function') {
+            backingVolumeControl.setAttribute('aria-disabled', 'true')
+        }
+    }
+    if (backingVolumeSlider) {
+        backingVolumeSlider.disabled = true
+    }
 
     if (speedContainer) { speedContainer.style.display = 'none' }
     if (speedControl) { speedControl.value = 1 }
@@ -767,6 +775,19 @@ function updateHeroPresetButtons() {
                 : `Set ${choirVoices[index]} as hero voice`
         )
     })
+    updateBackingVolumeState()
+}
+
+function updateBackingVolumeState() {
+    if (!backingVolumeControl || !backingVolumeSlider) {
+        return
+    }
+
+    const isActive = heroVoice !== ''
+    backingVolumeSlider.disabled = !isActive
+    if (typeof backingVolumeControl.setAttribute === 'function') {
+        backingVolumeControl.setAttribute('aria-disabled', isActive ? 'false' : 'true')
+    }
 }
 
 function getDefaultTrackVolumes(trackCount = choirVoices.length) {
@@ -1454,6 +1475,10 @@ leaderStereoButton.addEventListener('click', () => {
 })
 
 backingVolumeSlider.addEventListener('input', () => {
+    if (!heroVoice) {
+        return
+    }
+
     backingVolume = parseFloat(backingVolumeSlider.value)
 
     const volumes = getHeroMixVolumes(heroVoice)
@@ -1463,4 +1488,5 @@ backingVolumeSlider.addEventListener('input', () => {
 })
 
 updateTrackProgress()
+updateBackingVolumeState()
 populateSongSelect()

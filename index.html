@@ -69,12 +69,12 @@
                 <span id="speedLabel" aria-live="polite">1x</span>
             </div>
             <div id="trackVolumes" style="display:block"></div>
-            <div id="backingVolumeControl" style="display:none">
-                <span>Backing Volumes: </span>
+            <div id="backingVolumeControl" style="display:none" aria-disabled="true">
+                <label for="backingVolume">Backing Volumes: </label>
                 <input title="Backing Volume" aria-label="Backing volume"
                     id="backingVolume" type="range" class="volume" min="0"
                     max="1" value="0.20" step="0.05"
-                    oninput="changeVolume(this.value, 'other')">
+                    disabled>
             </div>
             <p><b>Use 🎧 for the best panning (left/right) experience!</b></p>
             <div id="panningControls" style="display:block"></div>
