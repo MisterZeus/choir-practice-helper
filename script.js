@@ -419,6 +419,7 @@ function createTrackControlRow(index, label, voiceName) {
     muteButton.type = 'button'
     muteButton.className = 'muteButton'
     muteButton.setAttribute('aria-label', `Mute ${voiceName}`)
+    muteButton.setAttribute('aria-pressed', 'false')
     muteButton.textContent = '🔊'
     muteButton.addEventListener('click', () => muteTrack(index))
 
@@ -440,6 +441,8 @@ function createTrackControlRow(index, label, voiceName) {
     presetButton.type = 'button'
     presetButton.className = 'presetButton'
     presetButton.setAttribute('aria-label', `Set ${voiceName} as hero voice`)
+    presetButton.setAttribute('aria-pressed', 'false')
+    presetButton.title = `Set ${voiceName} as hero voice`
     presetButton.textContent = '🦸'
     presetButton.addEventListener('click', () => {
         const presetPanValues = choirVoices.map((_, voiceIndex) => voiceIndex === index
@@ -452,12 +455,14 @@ function createTrackControlRow(index, label, voiceName) {
             heroVoice = ''
             updateTrackVolumes(...getDefaultTrackVolumes())
             updatePanningValues(...getOptimalVoicePanValues(getExpectedTrackCount(), true))
+            updateHeroPresetButtons()
             return
         }
 
         heroVoice = targetVoice
         updateTrackVolumes(...volumes)
         updatePanningValues(...presetPanValues)
+        updateHeroPresetButtons()
     })
 
     row.append(labelElement, muteButton, volumeSlider, presetButton)
@@ -527,31 +532,35 @@ function createPanningControls() {
 
     panningControls.replaceChildren()
 
+    const voiceNames = ['Soprano', 'Alto', 'Tenor', 'Bass', 'Voice', 'Top', 'Middle', 'Bottom']
     const labels = ['S', 'A', 'T', 'B', 'V', 'Top', 'Mid', 'Bot']
 
-    return Array.from({ length: getExpectedTrackCount() }, (_, index) => labels[index] || String(index + 1))
-        .map((label, index) => {
-            const row = document.createElement('div')
-            const labelElement = document.createElement('label')
-            labelElement.textContent = `${label} Left`
+    return Array.from({ length: getExpectedTrackCount() }, (_, index) => {
+        const voiceName = voiceNames[index] || `Track ${index + 1}`
+        return { voiceName, label: labels[index] || String(index + 1) }
+    }).map(({ voiceName, label }, index) => {
+        const row = document.createElement('div')
+        const leftLabel = document.createElement('span')
+        leftLabel.textContent = `${label} Left`
 
-            const slider = document.createElement('input')
-            slider.type = 'range'
-            slider.title = `${label} Pan`
-            slider.className = 'pan'
-            slider.min = '-1'
-            slider.max = '1'
-            slider.step = '0.01'
-            slider.value = getOptimalVoicePanValues(getExpectedTrackCount(), true)[index]
-            slider.disabled = true
+        const slider = document.createElement('input')
+        slider.type = 'range'
+        slider.title = `${voiceName} Pan`
+        slider.setAttribute('aria-label', `${voiceName} pan`)
+        slider.className = 'pan'
+        slider.min = '-1'
+        slider.max = '1'
+        slider.step = '0.01'
+        slider.value = getOptimalVoicePanValues(getExpectedTrackCount(), true)[index]
+        slider.disabled = true
 
-            const rightLabel = document.createElement('label')
-            rightLabel.textContent = 'Right'
+        const rightLabel = document.createElement('span')
+        rightLabel.textContent = 'Right'
 
-            row.append(labelElement, slider, rightLabel)
-            panningControls.appendChild(row)
-            return slider
-        })
+        row.append(leftLabel, slider, rightLabel)
+        panningControls.appendChild(row)
+        return slider
+    })
 }
 
 function initializePanningSliders() {
@@ -744,6 +753,20 @@ function resetHeroVoiceAndMix(panValues) {
     heroVoice = ''
     updateTrackVolumes(...getDefaultTrackVolumes())
     updatePanningValues(...panValues)
+    updateHeroPresetButtons()
+}
+
+function updateHeroPresetButtons() {
+    presetButtons.forEach((button, index) => {
+        const isActive = heroVoice === choirVoices[index]
+        button.setAttribute('aria-pressed', isActive ? 'true' : 'false')
+        button.setAttribute(
+            'aria-label',
+            isActive
+                ? `Clear ${choirVoices[index]} as hero voice`
+                : `Set ${choirVoices[index]} as hero voice`
+        )
+    })
 }
 
 function getDefaultTrackVolumes(trackCount = choirVoices.length) {
@@ -1370,6 +1393,11 @@ function muteTrack(index) {
     const button = muteButtons[index]
     if (button) {
         button.textContent = mutedStates[index] ? '🔇' : getVolumeSpeakerEmoji(trackVolumeValues[index])
+        button.setAttribute('aria-pressed', mutedStates[index] ? 'true' : 'false')
+        button.setAttribute(
+            'aria-label',
+            `${mutedStates[index] ? 'Unmute' : 'Mute'} ${choirVoices[index]}`
+        )
     }
     if (trackVolumeSliders[index]) {
         trackVolumeSliders[index].disabled = mutedStates[index]
