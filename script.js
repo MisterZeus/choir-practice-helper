@@ -901,7 +901,7 @@ async function playPause() {
     } catch (error) {
         console.error('Error during audio setup', error)
         setStatus('Error during audio setup.'
-            + '<br>On iOS Safari, audio files may need to be re-encoded to AAC for reliable playback.')
+            + ' On iOS Safari, audio files may need to be re-encoded to AAC for reliable playback.')
         return
     }
 }
@@ -919,7 +919,7 @@ function stop() {
         playPauseButton.setAttribute('aria-label', 'Play audio')
         playPauseButton.setAttribute('aria-pressed', 'false')
         stopButton.disabled = true
-        stopButton.textContent = '⬅️'
+        stopButton.textContent = '⏹️'
         updateTrackProgress()
         void releaseWakeLock()
         updateMediaSessionPlaybackState('none')
@@ -1110,7 +1110,7 @@ async function loadAudioBuffers() {
         trackBuffers = decodedBuffers
         initializePanningSliders()
 
-        stopButton.textContent = '⬅️'
+        stopButton.textContent = '⏹️'
 
         setStatus(`Loaded ${songFiles.length} audio tracks for ${songFolder}.`)
 
