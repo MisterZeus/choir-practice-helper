@@ -4,11 +4,15 @@
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width">
+        <meta http-equiv="Content-Security-Policy"
+            content="default-src 'self'; script-src 'self' 'sha384-2UjvVpptg4JlEVgJI2PdscrjOjPcil/4F1ZvIMJ81CShQnEDSlPI+l4PfogvTLYi'; style-src 'self'; img-src 'self' data: https://greeky.goatcounter.com; connect-src 'self' https://greeky.goatcounter.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
         <title>Choir Practice Helper</title>
         <link rel="stylesheet" href="style.css">
         <script defer src="script.js"></script>
         <script data-goatcounter="https://greeky.goatcounter.com/count" async
-            src="//gc.zgo.at/count.js"></script>
+            src="https://gc.zgo.at/count.js"
+            integrity="sha384-2UjvVpptg4JlEVgJI2PdscrjOjPcil/4F1ZvIMJ81CShQnEDSlPI+l4PfogvTLYi"
+            crossorigin="anonymous"></script>
     </head>
 
     <body>
@@ -37,7 +41,7 @@
                 </select>
             </div>
             <p id="safariWarning"></p>
-            <p id="audioStatus" aria-live="polite" style="color: #666;"></p>
+            <p id="audioStatus" aria-live="polite"></p>
 
             <div>
                 <button type="button" id="stop" disabled
@@ -56,20 +60,20 @@
                     <span aria-hidden="true">⏩</span>
                 </button>
             </div>
-            <div id="trackProgressContainer" style="display:none">
+            <div id="trackProgressContainer" hidden>
                 <input id="trackProgress" title="Track Progress" type="range"
                     aria-label="Track progress" min="0" max="100" value="0"
                 >
                 <span id="progressLabel" aria-live="polite">0:00 / 0:00</span>
             </div>
-            <div id="speedContainer" style="display:none">
+            <div id="speedContainer" hidden>
                 <input id="speedControl" title="Playback Speed" type="range"
                     aria-label="Playback speed" min="0.6" max="2" value="1"
-                    step="0.2" onchange="changeSpeed(this.value)">
+                    step="0.2">
                 <span id="speedLabel" aria-live="polite">1x</span>
             </div>
-            <div id="trackVolumes" style="display:block"></div>
-            <div id="backingVolumeControl" style="display:none" aria-disabled="true">
+            <div id="trackVolumes"></div>
+            <div id="backingVolumeControl" hidden aria-disabled="true">
                 <label for="backingVolume">Backing Volumes: </label>
                 <input title="Backing Volume" aria-label="Backing volume"
                     id="backingVolume" type="range" class="volume" min="0"
@@ -77,8 +81,8 @@
                     disabled>
             </div>
             <p><b>Use 🎧 for the best panning (left/right) experience!</b></p>
-            <div id="panningControls" style="display:block"></div>
-            <div id="panPresets" style="display:none">
+            <div id="panningControls"></div>
+            <div id="panPresets" hidden>
                 <button type="button" id="presetChoirStereo" aria-label="Choir stereo preset"
                     title="Choir stereo preset">BTAS</button>
                 <button type="button" id="presetFullMono" aria-label="Full mono preset"

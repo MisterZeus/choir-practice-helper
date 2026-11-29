@@ -22,6 +22,7 @@ const backingVolumeSlider = document.getElementById('backingVolume')
 
 let isLoadingAudio = false
 let songFolder = "Accentuate"
+let songLoadGeneration = 0
 
 let muteButtons = []
 let trackVolumeSliders = []
@@ -57,6 +58,8 @@ function updateUrlFromState() {
 }
 
 function resetUiForNewSong() {
+    songLoadGeneration += 1
+    isLoadingAudio = false
     stopSourceNodes()
     void releaseWakeLock()
     updateMediaSessionPlaybackState('none')
@@ -95,10 +98,10 @@ function resetUiForNewSong() {
     heroVoice = ''
 
     presetButtons = []
-    if (panPresets) { panPresets.style.display = 'none' }
+    if (panPresets) { panPresets.hidden = true }
 
     if (backingVolumeControl) {
-        backingVolumeControl.style.display = 'none'
+        backingVolumeControl.hidden = true
         if (typeof backingVolumeControl.setAttribute === 'function') {
             backingVolumeControl.setAttribute('aria-disabled', 'true')
         }
@@ -107,7 +110,7 @@ function resetUiForNewSong() {
         backingVolumeSlider.disabled = true
     }
 
-    if (speedContainer) { speedContainer.style.display = 'none' }
+    if (speedContainer) { speedContainer.hidden = true }
     if (speedControl) { speedControl.value = 1 }
     if (speedLabel) { speedLabel.textContent = '1x' }
     playbackSpeed = 1
@@ -616,16 +619,15 @@ void preloadSongAudioBuffers(songFolder)
 
 let songFiles = []
 
-async function refreshSongFiles() {
-    if (!songFolder) {
-        songFiles = []
-        return
+async function refreshSongFiles(targetFolder = songFolder) {
+    if (!targetFolder) {
+        return []
     }
 
-    const targetFolder = normalizeSongFolder(songFolder)
+    const normalizedFolder = normalizeSongFolder(targetFolder)
     const audioPaths = await audioPathsPromise
 
-    songFiles = getSongFilesFromAudioPaths(audioPaths, targetFolder)
+    return getSongFilesFromAudioPaths(audioPaths, normalizedFolder)
 }
 
 let heroVoice = ""
@@ -1020,6 +1022,9 @@ function updateMediaSessionPlaybackState(state) {
 setupMediaSession()
 
 async function setupAudio() {
+    const requestedSong = normalizeSongFolder(songFolder)
+    const loadGeneration = songLoadGeneration
+
     try {
         getSharedAudioContext()
 
@@ -1028,7 +1033,11 @@ async function setupAudio() {
         }
 
         if (trackBuffers.length === 0) {
-            await loadAudioBuffers()
+            await loadAudioBuffers(requestedSong, loadGeneration)
+        }
+
+        if (loadGeneration !== songLoadGeneration || requestedSong !== normalizeSongFolder(songFolder)) {
+            return
         }
 
         if (trackBuffers.length === 0) {
@@ -1063,18 +1072,34 @@ async function setupAudio() {
     }
 }
 
-async function loadAudioBuffers() {
+async function loadAudioBuffers(targetFolder = songFolder, loadGeneration = songLoadGeneration) {
+    const requestedFolder = normalizeSongFolder(targetFolder)
+
+    const isCurrentLoad = () =>
+        loadGeneration === songLoadGeneration
+        && requestedFolder === normalizeSongFolder(songFolder)
+
     try {
         isLoadingAudio = true
         playPauseButton.disabled = true
-        setStatus('Loading audio tracks...')
-
-        await refreshSongFiles()
-
-        if (songFiles.length === 0) {
-            setStatus(`No audio files found for ${songFolder}.`)
-            throw new Error(`No audio files found for ${songFolder}.`)
+        if (isCurrentLoad()) {
+            setStatus('Loading audio tracks...')
         }
+
+        const refreshedSongFiles = await refreshSongFiles(requestedFolder)
+
+        if (refreshedSongFiles.length === 0) {
+            if (isCurrentLoad()) {
+                setStatus(`No audio files found for ${requestedFolder}.`)
+            }
+            throw new Error(`No audio files found for ${requestedFolder}.`)
+        }
+
+        if (!isCurrentLoad()) {
+            return
+        }
+
+        songFiles = refreshedSongFiles
 
         buildTrackControlRows()
         initializeMuteButtons()
@@ -1083,24 +1108,31 @@ async function loadAudioBuffers() {
         createPanningControls()
 
         if (backingVolumeControl) {
-            backingVolumeControl.style.display = 'flex'
+            backingVolumeControl.hidden = false
         }
 
-        panPresets.style.display = 'flex'
-        trackProgressContainer.style.display = 'flex'
-        if (speedContainer) { speedContainer.style.display = 'flex' }
+        panPresets.hidden = false
+        trackProgressContainer.hidden = false
+        if (speedContainer) { speedContainer.hidden = false }
 
-        const cacheKey = `${normalizeSongFolder(songFolder)}|${audioFileExtension}`
+        const cacheKey = `${requestedFolder}|${audioFileExtension}`
         const unsubscribeFromLoadProgress = subscribeToLoadProgress(cacheKey, (phase, index, total) => {
+            if (!isCurrentLoad()) {
+                return
+            }
             const verb = phase === 'download' ? 'Downloading' : 'Decoding'
             setStatus(`${verb} audio track ${index} of ${total}...`)
         })
 
         let decodedBuffers
         try {
-            decodedBuffers = await preloadSongAudioBuffers(songFolder)
+            decodedBuffers = await preloadSongAudioBuffers(requestedFolder)
         } finally {
             unsubscribeFromLoadProgress()
+        }
+
+        if (!isCurrentLoad()) {
+            return
         }
 
         if (decodedBuffers.length !== songFiles.length) {
@@ -1112,15 +1144,19 @@ async function loadAudioBuffers() {
 
         stopButton.textContent = '⏹️'
 
-        setStatus(`Loaded ${songFiles.length} audio tracks for ${songFolder}.`)
+        setStatus(`Loaded ${songFiles.length} audio tracks for ${requestedFolder}.`)
 
     } catch (error) {
         console.error('Error during loadAudioBuffers', error)
-        setStatus(formatAudioLoadError(error, songFolder))
+        if (isCurrentLoad()) {
+            setStatus(formatAudioLoadError(error, requestedFolder))
+        }
         throw error
     } finally {
-        isLoadingAudio = false
-        playPauseButton.disabled = false
+        if (isCurrentLoad()) {
+            isLoadingAudio = false
+            playPauseButton.disabled = false
+        }
     }
 }
 
