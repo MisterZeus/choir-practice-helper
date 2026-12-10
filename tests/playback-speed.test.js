@@ -11,16 +11,15 @@ function createApp(duration = 30) {
             value: '1',
             listeners: {},
             children: [],
+            attributes: {},
             addEventListener(type, listener) { this.listeners[type] = listener },
-            setAttribute() {},
+            setAttribute(name, value) { this.attributes[name] = value },
             append(...children) { this.children.push(...children) },
             appendChild(child) { this.children.push(child) },
             replaceChildren() { this.children = [] },
             querySelectorAll(selector) {
-                if (selector === 'input.pan') {
-                    return this.children.flatMap((row) => row.children.filter((child) => child.className === 'pan'))
-                }
-                return []
+                const className = selector.split('.')[1]
+                return this.children.flatMap((row) => row.children.filter((child) => child.className === className))
             },
         }
     }
@@ -178,4 +177,65 @@ test('panning sliders update their audio tracks, including after changing songs'
     sliders[0].listeners.input({ target: sliders[0] })
     assert.equal(panners[0].pan.value, -1)
     assert.equal(panners[1].pan.value, -1)
+})
+
+test('track and panning controls use each song file voice and control the matching track', async () => {
+    const app = createApp()
+    const audioPaths = fs.readFileSync(path.join(__dirname, '..', 'songs', 'audio_paths.txt'), 'utf8').split(/\r?\n/)
+    app.context.audioPaths = audioPaths
+
+    function selectSong(folder) {
+        app.context.folder = folder
+        vm.runInContext(`
+            songFiles = getSongFilesFromAudioPaths(audioPaths, folder)
+            trackBuffers = songFiles.map(() => ({ duration }))
+            gainNodes = []
+            backingVolume = 0.2
+        `, app.context)
+        const rows = app.context.buildTrackControlRows()
+        app.context.initializeMuteButtons()
+        app.context.initializeTrackVolumeSliders()
+        app.context.initializePresetButtons()
+        app.context.createPanningControls()
+        app.context.initializePanningSliders()
+        return rows
+    }
+
+    let rows = selectSong('Do You Love Me')
+    assert.deepEqual(Array.from(rows, ({ row }) => row.children[0].textContent), ['S', 'A', 'T', 'B', 'Top', 'Mid', 'Bot'])
+    let panRows = app.elements.get('panningControls').children
+    assert.deepEqual(panRows.slice(4).map((row) => row.children[0].textContent), ['Top Left', 'Mid Left', 'Bot Left'])
+    assert.equal(panRows[4].children[1].attributes['aria-label'], 'Top pan')
+    await app.context.setupAudio()
+
+    rows[4].volumeSlider.value = '0.4'
+    rows[4].volumeSlider.listeners.input({ target: rows[4].volumeSlider })
+    let gains = vm.runInContext('gainNodes', app.context)
+    assert.equal(gains[4].gain.value, 0.4)
+    assert.equal(gains[5].gain.value, 1)
+
+    rows[4].muteButton.listeners.click()
+    assert.equal(gains[4].gain.value, 0)
+    assert.equal(rows[4].muteButton.attributes['aria-label'], 'Unmute top')
+    rows[4].muteButton.listeners.click()
+    rows[5].presetButton.listeners.click()
+    assert.equal(gains[5].gain.value, 1)
+    assert.equal(gains[4].gain.value, 0.2)
+    assert.equal(rows[5].presetButton.attributes['aria-label'], 'Clear middle as hero voice')
+
+    rows[0].presetButton.listeners.click()
+    const backingSlider = app.elements.get('backingVolume')
+    backingSlider.value = '0.3'
+    backingSlider.listeners.input()
+    assert.equal(gains[0].gain.value, 1)
+    assert.equal(gains[5].gain.value, 0.3)
+    rows[0].presetButton.listeners.click()
+    assert.equal(gains[5].gain.value, 1)
+
+    app.context.resetUiForNewSong()
+    rows = selectSong('All I Want For Xmas')
+    assert.deepEqual(Array.from(rows, ({ row }) => row.children[0].textContent), ['S', 'A', 'T', 'B', 'V'])
+    panRows = app.elements.get('panningControls').children
+    assert.equal(panRows[4].children[0].textContent, 'V Left')
+    assert.equal(rows[4].muteButton.attributes['aria-label'], 'Mute voice')
 })
