@@ -930,8 +930,10 @@ async function playPause() {
             return
         }
 
-        if (!audioContext) {
-            await setupAudio()
+        if (!audioContext || trackBuffers.length === 0) {
+            if (!await setupAudio()) {
+                return
+            }
         }
 
         if (audioContext.state === 'suspended') {
@@ -1089,7 +1091,7 @@ async function setupAudio() {
         }
 
         if (loadGeneration !== songLoadGeneration || requestedSong !== normalizeSongFolder(songFolder)) {
-            return
+            return false
         }
 
         if (trackBuffers.length === 0) {
@@ -1119,8 +1121,13 @@ async function setupAudio() {
         }
 
         updateTrackProgress()
+        return true
     } catch (error) {
         console.error('Error during setupAudio', error)
+        if (loadGeneration === songLoadGeneration && requestedSong === normalizeSongFolder(songFolder)) {
+            setStatus(formatAudioLoadError(error, requestedSong))
+        }
+        return false
     }
 }
 

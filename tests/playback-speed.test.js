@@ -4,7 +4,7 @@ const path = require('node:path')
 const test = require('node:test')
 const vm = require('node:vm')
 
-function createApp(duration = 30) {
+function createApp(duration = 30, options = {}) {
     const elements = new Map()
     function createElement() {
         return {
@@ -61,13 +61,13 @@ function createApp(duration = 30) {
         window: {
             location: { search: '', href: 'https://example.test/' },
             AudioContext: class {},
-            OfflineAudioContext: class {},
+            OfflineAudioContext: options.OfflineAudioContext || class {},
         },
         navigator: { platform: '', userAgent: '' },
         URLSearchParams,
         URL,
         console,
-        fetch: async () => ({ ok: true, text: async () => '' }),
+        fetch: options.fetch || (async () => ({ ok: true, text: async () => '' })),
         setTimeout: () => 1,
         clearTimeout() {},
         setInterval: () => 1,
@@ -238,4 +238,67 @@ test('track and panning controls use each song file voice and control the matchi
     panRows = app.elements.get('panningControls').children
     assert.equal(panRows[4].children[0].textContent, 'V Left')
     assert.equal(rows[4].muteButton.attributes['aria-label'], 'Mute voice')
+})
+
+test('play retries a failed audio load and starts playback when it succeeds', async () => {
+    let downloadAttempts = 0
+    const app = createApp(30, {
+        OfflineAudioContext: class {
+            async decodeAudioData() { return { duration: 30 } }
+        },
+        fetch: async (url) => {
+            if (url === './songs/audio_paths.txt') {
+                return { ok: true, text: async () => 'Test/soprano.opus' }
+            }
+            downloadAttempts += 1
+            return downloadAttempts === 1
+                ? { ok: false, status: 503 }
+                : { ok: true, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(1) }) }
+        },
+    })
+    vm.runInContext("songFolder = 'Test'; trackBuffers = []; gainNodes = []", app.context)
+    app.elements.get('stop').disabled = true
+
+    await app.context.playPause()
+    assert.equal(downloadAttempts, 1)
+    assert.equal(app.sources.length, 0)
+    assert.equal(app.elements.get('stop').disabled, true)
+    assert.match(app.elements.get('audioStatus').textContent, /Unable to load audio for Test.*503/)
+
+    await app.context.playPause()
+    assert.equal(downloadAttempts, 2)
+    assert.equal(app.sources.length, 1)
+    assert.equal(vm.runInContext('isPlaying', app.context), true)
+    assert.equal(app.elements.get('stop').disabled, false)
+    assert.match(app.elements.get('audioStatus').textContent, /Loaded 1 audio tracks for Test/)
+
+    await app.context.playPause()
+    assert.equal(vm.runInContext('isPlaying', app.context), false)
+    await app.context.playPause()
+    assert.equal(vm.runInContext('isPlaying', app.context), true)
+    assert.equal(downloadAttempts, 2)
+})
+
+test('play does not start a stale load after the selected song changes', async () => {
+    let finishDownload
+    const download = new Promise((resolve) => { finishDownload = resolve })
+    const app = createApp(30, {
+        OfflineAudioContext: class {
+            async decodeAudioData() { return { duration: 30 } }
+        },
+        fetch: async (url) => url === './songs/audio_paths.txt'
+            ? { ok: true, text: async () => 'Test/soprano.opus' }
+            : download,
+    })
+    vm.runInContext("songFolder = 'Test'; trackBuffers = []; gainNodes = []", app.context)
+    const play = app.context.playPause()
+    await new Promise((resolve) => setImmediate(resolve))
+
+    vm.runInContext("songFolder = 'Other'", app.context)
+    app.context.resetUiForNewSong()
+    finishDownload({ ok: true, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(1) }) })
+    await play
+    assert.equal(app.sources.length, 0)
+    assert.equal(app.elements.get('stop').disabled, true)
+    assert.equal(app.elements.get('audioStatus').textContent, '')
 })
