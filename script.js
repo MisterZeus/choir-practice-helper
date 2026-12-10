@@ -29,7 +29,8 @@ let trackVolumeSliders = []
 let presetButtons = []
 let panningSliders = []
 
-const choirVoices = ['soprano', 'alto', 'tenor', 'bass', 'voice', 'top', 'middle', 'bottom']
+const voiceNamesByOrder = ['soprano', 'alto', 'tenor', 'bass', 'top', 'middle', 'bottom', 'voice']
+const voiceLabels = { soprano: 'S', alto: 'A', tenor: 'T', bass: 'B', voice: 'V', top: 'Top', middle: 'Mid', bottom: 'Bot' }
 const SEEK_SKIP_SECONDS = 5
 
 function restoreStateFromUrl() {
@@ -95,7 +96,7 @@ function resetUiForNewSong() {
     trackVolumeSliders = []
     if (trackVolumes) { trackVolumes.replaceChildren() }
     trackVolumeValues = []
-    heroVoice = ''
+    heroTrackIndex = -1
 
     presetButtons = []
     if (panPresets) { panPresets.hidden = true }
@@ -419,6 +420,11 @@ function getExpectedTrackCount() {
     return trackBuffers.length || songFiles.length
 }
 
+function getTrackVoice(index) {
+    const fileName = (songFiles[index] || '').split('/').pop()
+    return voiceNamesByOrder[getVoiceOrder(fileName) - 1] || `Track ${index + 1}`
+}
+
 function createTrackControlRow(index, label, voiceName) {
     const row = document.createElement('div')
     row.className = 'trackControlRow'
@@ -445,7 +451,7 @@ function createTrackControlRow(index, label, voiceName) {
     volumeSlider.step = '0.05'
     volumeSlider.disabled = true
     volumeSlider.addEventListener('input', (event) => {
-        changeVolume(event.target.value, voiceName)
+        changeVolume(event.target.value, index)
     })
 
     const presetButton = document.createElement('button')
@@ -456,21 +462,20 @@ function createTrackControlRow(index, label, voiceName) {
     presetButton.title = `Set ${voiceName} as hero voice`
     presetButton.textContent = '🦸'
     presetButton.addEventListener('click', () => {
-        const presetPanValues = choirVoices.map((_, voiceIndex) => voiceIndex === index
+        const presetPanValues = Array.from({ length: getExpectedTrackCount() }, (_, voiceIndex) => voiceIndex === index
             ? 0
             : voiceIndex < index ? 1 : -1)
-        const targetVoice = choirVoices[index]
-        const volumes = getHeroMixVolumes(targetVoice)
+        const volumes = getHeroMixVolumes(index)
 
-        if (heroVoice === targetVoice) {
-            heroVoice = ''
+        if (heroTrackIndex === index) {
+            heroTrackIndex = -1
             updateTrackVolumes(...getDefaultTrackVolumes())
             updatePanningValues(...getOptimalVoicePanValues(getExpectedTrackCount(), true))
             updateHeroPresetButtons()
             return
         }
 
-        heroVoice = targetVoice
+        heroTrackIndex = index
         updateTrackVolumes(...volumes)
         updatePanningValues(...presetPanValues)
         updateHeroPresetButtons()
@@ -487,12 +492,10 @@ function buildTrackControlRows() {
 
     trackVolumes.replaceChildren()
 
-    const voiceNames = choirVoices
-    const labels = ['S', 'A', 'T', 'B', 'V', 'Top', 'Mid', 'Bot']
-
-    const rows = voiceNames
-        .slice(0, getExpectedTrackCount())
-        .map((voiceName, index) => createTrackControlRow(index, labels[index], voiceName))
+    const rows = Array.from({ length: getExpectedTrackCount() }, (_, index) => {
+        const voiceName = getTrackVoice(index)
+        return createTrackControlRow(index, voiceLabels[voiceName] || voiceName, voiceName)
+    })
 
     rows.forEach(({ row }) => {
         trackVolumes.appendChild(row)
@@ -543,12 +546,12 @@ function createPanningControls() {
 
     panningControls.replaceChildren()
 
-    const voiceNames = ['Soprano', 'Alto', 'Tenor', 'Bass', 'Voice', 'Top', 'Middle', 'Bottom']
-    const labels = ['S', 'A', 'T', 'B', 'V', 'Top', 'Mid', 'Bot']
-
     return Array.from({ length: getExpectedTrackCount() }, (_, index) => {
-        const voiceName = voiceNames[index] || `Track ${index + 1}`
-        return { voiceName, label: labels[index] || String(index + 1) }
+        const voiceName = getTrackVoice(index)
+        return {
+            voiceName: voiceName.charAt(0).toUpperCase() + voiceName.slice(1),
+            label: voiceLabels[voiceName] || voiceName,
+        }
     }).map(({ voiceName, label }, index) => {
         const row = document.createElement('div')
         row.className = 'panControlRow'
@@ -636,7 +639,7 @@ async function refreshSongFiles(targetFolder = songFolder) {
     return getSongFilesFromAudioPaths(audioPaths, normalizedFolder)
 }
 
-let heroVoice = ""
+let heroTrackIndex = -1
 let backingVolume = parseFloat(backingVolumeSlider.value)
 
 let audioContext
@@ -771,7 +774,7 @@ if (playPauseButton) {
 }
 
 function resetHeroVoiceAndMix(panValues) {
-    heroVoice = ''
+    heroTrackIndex = -1
     updateTrackVolumes(...getDefaultTrackVolumes())
     updatePanningValues(...panValues)
     updateHeroPresetButtons()
@@ -779,13 +782,14 @@ function resetHeroVoiceAndMix(panValues) {
 
 function updateHeroPresetButtons() {
     presetButtons.forEach((button, index) => {
-        const isActive = heroVoice === choirVoices[index]
+        const isActive = heroTrackIndex === index
+        const voiceName = getTrackVoice(index)
         button.setAttribute('aria-pressed', isActive ? 'true' : 'false')
         button.setAttribute(
             'aria-label',
             isActive
-                ? `Clear ${choirVoices[index]} as hero voice`
-                : `Set ${choirVoices[index]} as hero voice`
+                ? `Clear ${voiceName} as hero voice`
+                : `Set ${voiceName} as hero voice`
         )
     })
     updateBackingVolumeState()
@@ -796,24 +800,23 @@ function updateBackingVolumeState() {
         return
     }
 
-    const isActive = heroVoice !== ''
+    const isActive = heroTrackIndex !== -1
     backingVolumeSlider.disabled = !isActive
     if (typeof backingVolumeControl.setAttribute === 'function') {
         backingVolumeControl.setAttribute('aria-disabled', isActive ? 'false' : 'true')
     }
 }
 
-function getDefaultTrackVolumes(trackCount = choirVoices.length) {
+function getDefaultTrackVolumes(trackCount = getExpectedTrackCount()) {
     return new Array(trackCount).fill(1.0)
 }
 
-function getHeroMixVolumes(voice) {
-    const voiceIndex = choirVoices.indexOf(voice)
-    if (voiceIndex === -1) {
+function getHeroMixVolumes(voiceIndex) {
+    if (voiceIndex < 0 || voiceIndex >= getExpectedTrackCount()) {
         return null
     }
 
-    const volumes = new Array(choirVoices.length).fill(backingVolume)
+    const volumes = new Array(getExpectedTrackCount()).fill(backingVolume)
     volumes[voiceIndex] = 1.0
     return volumes
 }
@@ -1394,12 +1397,10 @@ function updateTrackVolumes(...values) {
     }
 }
 
-function changeVolume(value, track) {
+function changeVolume(value, voiceIndex) {
     try {
         const volume = parseFloat(value)
-        const voiceIndex = choirVoices.indexOf(track)
-
-        if (voiceIndex !== -1) {
+        if (voiceIndex >= 0 && voiceIndex < getExpectedTrackCount()) {
             const updatedVolumes = [...trackVolumeValues]
             updatedVolumes[voiceIndex] = volume
             applyTrackVolumes(updatedVolumes)
@@ -1464,7 +1465,7 @@ function muteTrack(index) {
         button.setAttribute('aria-pressed', mutedStates[index] ? 'true' : 'false')
         button.setAttribute(
             'aria-label',
-            `${mutedStates[index] ? 'Unmute' : 'Mute'} ${choirVoices[index]}`
+            `${mutedStates[index] ? 'Unmute' : 'Mute'} ${getTrackVoice(index)}`
         )
     }
     if (trackVolumeSliders[index]) {
@@ -1511,13 +1512,13 @@ leaderStereoButton.addEventListener('click', () => {
 })
 
 backingVolumeSlider.addEventListener('input', () => {
-    if (!heroVoice) {
+    if (heroTrackIndex === -1) {
         return
     }
 
     backingVolume = parseFloat(backingVolumeSlider.value)
 
-    const volumes = getHeroMixVolumes(heroVoice)
+    const volumes = getHeroMixVolumes(heroTrackIndex)
     if (volumes) {
         updateTrackVolumes(...volumes)
     }
