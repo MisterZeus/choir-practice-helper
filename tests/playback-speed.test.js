@@ -6,19 +6,33 @@ const vm = require('node:vm')
 
 function createApp(duration = 30) {
     const elements = new Map()
+    function createElement() {
+        return {
+            value: '1',
+            listeners: {},
+            children: [],
+            addEventListener(type, listener) { this.listeners[type] = listener },
+            setAttribute() {},
+            append(...children) { this.children.push(...children) },
+            appendChild(child) { this.children.push(child) },
+            replaceChildren() { this.children = [] },
+            querySelectorAll(selector) {
+                if (selector === 'input.pan') {
+                    return this.children.flatMap((row) => row.children.filter((child) => child.className === 'pan'))
+                }
+                return []
+            },
+        }
+    }
     const document = {
         getElementById(id) {
             if (id === 'songSelect') return null
             if (!elements.has(id)) {
-                elements.set(id, {
-                    value: '1',
-                    listeners: {},
-                    addEventListener(type, listener) { this.listeners[type] = listener },
-                    setAttribute() {},
-                })
+                elements.set(id, createElement())
             }
             return elements.get(id)
         },
+        createElement,
         addEventListener() {},
     }
     const sources = []
@@ -26,7 +40,10 @@ function createApp(duration = 30) {
         currentTime: 0,
         state: 'running',
         createGain() {
-            return { connect() {}, gain: { setValueCurveAtTime() {} } }
+            return { connect(node) { return node }, gain: { setValueCurveAtTime() {} } }
+        },
+        createStereoPanner() {
+            return { pan: { value: 0 }, connect() {} }
         },
         createBufferSource() {
             const source = {
@@ -44,6 +61,7 @@ function createApp(duration = 30) {
         document,
         window: {
             location: { search: '', href: 'https://example.test/' },
+            AudioContext: class {},
             OfflineAudioContext: class {},
         },
         navigator: { platform: '', userAgent: '' },
@@ -124,4 +142,40 @@ test('finishing grain scheduling leaves the last grains playing', () => {
     app.context.startPlayback()
     assert.ok(app.sources.length > 0)
     assert.ok(app.sources.every((source) => source.stops.length === 1 && source.stops[0] > 0))
+})
+
+test('panning sliders update their audio tracks, including after changing songs', async () => {
+    const app = createApp()
+    vm.runInContext('trackBuffers = [{ duration }, { duration }]; gainNodes = []', app.context)
+    app.context.createPanningControls()
+    app.context.initializePanningSliders()
+    let sliders = app.elements.get('panningControls').querySelectorAll('input.pan')
+
+    sliders[0].value = '-0.5'
+    sliders[0].listeners.input({ target: sliders[0] })
+    await app.context.setupAudio()
+    let panners = vm.runInContext('panners', app.context)
+    assert.equal(panners[0].pan.value, -0.5)
+    assert.equal(panners[1].pan.value, -1)
+
+    sliders[1].value = '0.75'
+    sliders[1].listeners.input({ target: sliders[1] })
+    assert.equal(panners[0].pan.value, -0.5)
+    assert.equal(panners[1].pan.value, 0.75)
+
+    app.context.updatePanningValues(0, 0)
+    assert.equal(panners[0].pan.value, 0)
+    assert.equal(panners[1].pan.value, 0)
+
+    app.context.resetUiForNewSong()
+    vm.runInContext('trackBuffers = [{ duration }, { duration }]', app.context)
+    app.context.createPanningControls()
+    app.context.initializePanningSliders()
+    await app.context.setupAudio()
+    sliders = app.elements.get('panningControls').querySelectorAll('input.pan')
+    panners = vm.runInContext('panners', app.context)
+    sliders[0].value = '-1'
+    sliders[0].listeners.input({ target: sliders[0] })
+    assert.equal(panners[0].pan.value, -1)
+    assert.equal(panners[1].pan.value, -1)
 })

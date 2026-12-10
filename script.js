@@ -565,6 +565,11 @@ function createPanningControls() {
         slider.step = '0.01'
         slider.value = getOptimalVoicePanValues(getExpectedTrackCount(), true)[index]
         slider.disabled = true
+        slider.addEventListener('input', (event) => {
+            if (panners[index]) {
+                panners[index].pan.value = parseFloat(event.target.value)
+            }
+        })
 
         const rightLabel = document.createElement('span')
         rightLabel.textContent = 'Right'
@@ -1492,15 +1497,6 @@ if (speedControl) {
         changeSpeed(event.target.value)
     })
 }
-
-panningSliders.forEach((slider, index) => {
-    slider.addEventListener('input', (event) => {
-        const value = parseFloat(event.target.value)
-        if (panners[index]) {
-            panners[index].pan.value = value
-        }
-    })
-})
 
 fullMonoButton.addEventListener('click', () => {
     resetHeroVoiceAndMix([0, 0, 0, 0, 0, 0, 0])
