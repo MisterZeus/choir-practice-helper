@@ -14,13 +14,13 @@ function deferred() {
     return { promise, resolve, reject }
 }
 
-function createApp() {
+function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.opus') {
     const downloads = []
     const decodes = []
-    const element = { value: '1', addEventListener() {} }
+    const element = { value: '1', addEventListener() { } }
     const document = {
         getElementById(id) { return id === 'songSelect' ? null : element },
-        addEventListener() {},
+        addEventListener() { },
     }
     class OfflineAudioContext {
         decodeAudioData(data) {
@@ -43,7 +43,7 @@ function createApp() {
             if (url === './songs/audio_paths.txt') {
                 return Promise.resolve({
                     ok: true,
-                    text: async () => 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.opus',
+                    text: async () => audioPaths,
                 })
             }
             const operation = deferred()
@@ -136,4 +136,118 @@ test('retries downloads after a fetch failure', async () => {
     await tick()
     decodes.slice(2).forEach(({ resolve }) => resolve('decoded'))
     assert.equal((await retry).length, 3)
+})
+
+function songPaths(songCount, tracksPerSong) {
+    return Array.from({ length: songCount }, (_, song) =>
+        Array.from({ length: tracksPerSong }, (_, track) => `Song${song}/track${track}.opus`).join('\n')
+    ).join('\n')
+}
+
+async function finishLoad(app, folder) {
+    const downloadStart = app.downloads.length
+    const decodeStart = app.decodes.length
+    const result = app.context.preloadSongAudioBuffers(folder)
+    await tick()
+    app.downloads.slice(downloadStart).forEach(finishDownload)
+    await tick()
+    app.decodes.slice(decodeStart).forEach(({ resolve }) => resolve('decoded'))
+    return result
+}
+
+test('decoded cache evicts oldest songs at 12 tracks and reuses compressed files', async () => {
+    const app = createApp(songPaths(4, 4))
+    for (let song = 0; song < 3; song += 1) {
+        await finishLoad(app, `Song${song}`)
+    }
+    await app.context.preloadSongAudioBuffers('Song0')
+    await finishLoad(app, 'Song3')
+    assert.deepEqual(Array.from(vm.runInContext('decodedAudioBufferCache.keys()', app.context)), [
+        'Song1|.opus', 'Song2|.opus', 'Song3|.opus',
+    ])
+    assert.equal(vm.runInContext('Array.from(decodedAudioBufferCache.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 12)
+
+    await finishLoad(app, 'Song0')
+    assert.equal(app.downloads.length, 16)
+    assert.equal(app.decodes.length, 20)
+})
+
+test('compressed cache evicts oldest songs at 40 files even after cache hits', async () => {
+    const app = createApp(songPaths(11, 4))
+    for (let song = 0; song < 10; song += 1) {
+        await finishLoad(app, `Song${song}`)
+    }
+    await app.context.prefetchSongAudioBuffers('Song0')
+    await finishLoad(app, 'Song10')
+    assert.equal(vm.runInContext('songAudioBufferPrefetches.size', app.context), 10)
+    assert.equal(vm.runInContext('Array.from(songAudioBufferPrefetches.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 40)
+    assert.equal(vm.runInContext("songAudioBufferPrefetches.has('Song0|.opus')", app.context), false)
+
+    const retry = app.context.prefetchSongAudioBuffers('Song0')
+    await tick()
+    assert.equal(app.downloads.length, 48)
+    app.downloads.slice(44).forEach(finishDownload)
+    await Promise.all(await retry)
+})
+
+test('concurrent loads evict enough oldest songs without duplicating pending work', async () => {
+    const audioPaths = [
+        ...Array.from({ length: 3 }, (_, song) =>
+            Array.from({ length: 4 }, (_, track) => `Song${song}/track${track}.opus`).join('\n')),
+        Array.from({ length: 7 }, (_, track) => `Song3/track${track}.opus`).join('\n'),
+    ].join('\n')
+    const app = createApp(audioPaths)
+    const loads = Array.from({ length: 4 }, (_, song) => app.context.preloadSongAudioBuffers(`Song${song}`))
+    await tick()
+    assert.equal(app.downloads.length, 19)
+    assert.deepEqual(Array.from(vm.runInContext('decodedAudioBufferCache.keys()', app.context)), [
+        'Song2|.opus', 'Song3|.opus',
+    ])
+
+    const shared = app.context.preloadSongAudioBuffers('Song0')
+    await tick()
+    assert.equal(app.downloads.length, 19)
+    app.downloads.forEach(finishDownload)
+    await tick()
+    app.decodes.forEach(({ resolve }) => resolve('decoded'))
+    await Promise.all([...loads, shared])
+    assert.equal(vm.runInContext("decodedAudioBufferCache.has('Song0|.opus')", app.context), false)
+    assert.equal(vm.runInContext('Array.from(decodedAudioBufferCache.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 11)
+})
+
+test('oversized decoded songs share in-flight work without exceeding the cache limit', async () => {
+    const app = createApp(songPaths(1, 13))
+    const first = app.context.preloadSongAudioBuffers('Song0')
+    const second = app.context.preloadSongAudioBuffers('Song0')
+    await tick()
+    assert.equal(app.downloads.length, 13)
+    assert.equal(vm.runInContext('decodedAudioBufferCache.size', app.context), 0)
+    app.downloads.forEach(finishDownload)
+    await tick()
+    assert.equal(app.decodes.length, 13)
+    app.decodes.forEach(({ resolve }) => resolve('decoded'))
+    assert.equal((await first).length, 13)
+    assert.equal((await second).length, 13)
+
+    await finishLoad(app, 'Song0')
+    assert.equal(app.downloads.length, 13)
+    assert.equal(app.decodes.length, 26)
+})
+
+test('oversized compressed songs share in-flight downloads but are not retained', async () => {
+    const app = createApp(songPaths(1, 41))
+    const first = app.context.prefetchSongAudioBuffers('Song0')
+    const second = app.context.prefetchSongAudioBuffers('Song0')
+    await tick()
+    assert.equal(app.downloads.length, 41)
+    assert.equal(vm.runInContext('songAudioBufferPrefetches.size', app.context), 0)
+    app.downloads.forEach(finishDownload)
+    await Promise.all(await first)
+    await Promise.all(await second)
+
+    const retry = app.context.prefetchSongAudioBuffers('Song0')
+    await tick()
+    assert.equal(app.downloads.length, 82)
+    app.downloads.slice(41).forEach(finishDownload)
+    await Promise.all(await retry)
 })

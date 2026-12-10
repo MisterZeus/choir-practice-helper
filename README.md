@@ -57,6 +57,8 @@ Each song folder should contain files like:
 
 ## For more technical help
 
+The app caches up to 12 decoded tracks and 40 compressed audio files, evicting the oldest songs as needed. A song larger than a cache limit is played without retaining it in that cache. Currently playing and in-flight audio may temporarily use additional memory.
+
 If you need help converting audio files to the right format, the `songs` folder contains these helper scripts:
 
 - `ConvertToAAC.bat` – converts audio to AAC format

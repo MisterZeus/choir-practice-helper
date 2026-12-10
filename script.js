@@ -159,8 +159,26 @@ async function readAudioPaths() {
 }
 
 const audioPathsPromise = readAudioPaths()
+const MAX_COMPRESSED_AUDIO_FILES = 40
+const MAX_DECODED_AUDIO_TRACKS = 12
 const songAudioBufferPrefetches = new Map()
 const decodedAudioBufferCache = new Map()
+const pendingAudioPrefetches = new Map()
+const pendingAudioDecodes = new Map()
+
+function cacheSongAudio(cache, cacheKey, entry, limit) {
+    if (entry.count === 0 || entry.count > limit) {
+        return
+    }
+
+    let cachedCount = Array.from(cache.values()).reduce((total, cached) => total + cached.count, 0)
+    while (cachedCount + entry.count > limit) {
+        const oldestKey = cache.keys().next().value
+        cachedCount -= cache.get(oldestKey).count
+        cache.delete(oldestKey)
+    }
+    cache.set(cacheKey, entry)
+}
 
 restoreStateFromUrl()
 
@@ -227,7 +245,7 @@ function emitLoadProgress(cacheKey, phase, index, total) {
     songLoadProgressListeners.get(cacheKey)?.forEach((listener) => listener(phase, index, total))
 }
 
-function fetchAudioBlobs(urls, cacheKey) {
+function fetchAudioBlobs(urls, cacheKey, onFailure) {
     return urls.map(async (url, index) => {
         emitLoadProgress(cacheKey, 'download', index + 1, urls.length)
 
@@ -239,7 +257,7 @@ function fetchAudioBlobs(urls, cacheKey) {
 
             return await response.blob()
         } catch (error) {
-            songAudioBufferPrefetches.delete(cacheKey)
+            onFailure()
             throw error
         }
     })
@@ -252,20 +270,28 @@ async function prefetchSongAudioBuffers(folder) {
     }
 
     const cacheKey = `${targetFolder}|${audioFileExtension}`
-    if (!songAudioBufferPrefetches.has(cacheKey)) {
-        const prefetchPromise = (async () => {
-            const audioPaths = await audioPathsPromise
-            const songFilesForFolder = getSongFilesFromAudioPaths(audioPaths, targetFolder)
-            return fetchAudioBlobs(songFilesForFolder, cacheKey)
-        })().catch((error) => {
-            songAudioBufferPrefetches.delete(cacheKey)
-            throw error
-        })
-
-        songAudioBufferPrefetches.set(cacheKey, prefetchPromise)
+    const audioPaths = await audioPathsPromise
+    const existing = songAudioBufferPrefetches.get(cacheKey) || pendingAudioPrefetches.get(cacheKey)
+    if (existing) {
+        return existing.promise
     }
 
-    return songAudioBufferPrefetches.get(cacheKey)
+    const songFilesForFolder = getSongFilesFromAudioPaths(audioPaths, targetFolder)
+    const entry = { count: songFilesForFolder.length, promise: null }
+    const blobPromises = fetchAudioBlobs(songFilesForFolder, cacheKey, () => {
+        if (songAudioBufferPrefetches.get(cacheKey) === entry) {
+            songAudioBufferPrefetches.delete(cacheKey)
+        }
+    })
+    entry.promise = Promise.resolve(blobPromises)
+    pendingAudioPrefetches.set(cacheKey, entry)
+    cacheSongAudio(songAudioBufferPrefetches, cacheKey, entry, MAX_COMPRESSED_AUDIO_FILES)
+    void Promise.allSettled(blobPromises).then(() => {
+        if (pendingAudioPrefetches.get(cacheKey) === entry) {
+            pendingAudioPrefetches.delete(cacheKey)
+        }
+    })
+    return entry.promise
 }
 
 function getSharedAudioContext() {
@@ -313,35 +339,47 @@ async function preloadSongAudioBuffers(folder) {
     }
 
     const cacheKey = `${targetFolder}|${audioFileExtension}`
-    if (!decodedAudioBufferCache.has(cacheKey)) {
-        const decodePromise = (async () => {
-            const context = getDecodingAudioContext()
-            const audioBlobPromises = await prefetchSongAudioBuffers(targetFolder)
-
-            const results = await Promise.allSettled(audioBlobPromises.map(async (audioBlobPromise, index) => {
-                const audioBlob = await audioBlobPromise
-                emitLoadProgress(cacheKey, 'decode', index + 1, audioBlobPromises.length)
-
-                // Firefox may detach buffers after decodeAudioData; decode from a fresh buffer each time.
-                const arrayBuffer = await audioBlob.arrayBuffer()
-                return context.decodeAudioData(arrayBuffer)
-            }))
-
-            return results.map((result) => {
-                if (result.status === 'rejected') {
-                    throw result.reason
-                }
-                return result.value
-            })
-        })().catch((error) => {
-            decodedAudioBufferCache.delete(cacheKey)
-            throw error
-        })
-
-        decodedAudioBufferCache.set(cacheKey, decodePromise)
+    const audioPaths = await audioPathsPromise
+    const existing = decodedAudioBufferCache.get(cacheKey) || pendingAudioDecodes.get(cacheKey)
+    if (existing) {
+        return existing.promise
     }
 
-    return decodedAudioBufferCache.get(cacheKey)
+    const entry = { count: getSongFilesFromAudioPaths(audioPaths, targetFolder).length, promise: null }
+    entry.promise = (async () => {
+        const context = getDecodingAudioContext()
+        const audioBlobPromises = await prefetchSongAudioBuffers(targetFolder)
+
+        const results = await Promise.allSettled(audioBlobPromises.map(async (audioBlobPromise, index) => {
+            const audioBlob = await audioBlobPromise
+            emitLoadProgress(cacheKey, 'decode', index + 1, audioBlobPromises.length)
+
+            // Firefox may detach buffers after decodeAudioData; decode from a fresh buffer each time.
+            const arrayBuffer = await audioBlob.arrayBuffer()
+            return context.decodeAudioData(arrayBuffer)
+        }))
+
+        return results.map((result) => {
+            if (result.status === 'rejected') {
+                throw result.reason
+            }
+            return result.value
+        })
+    })().catch((error) => {
+        if (decodedAudioBufferCache.get(cacheKey) === entry) {
+            decodedAudioBufferCache.delete(cacheKey)
+        }
+        throw error
+    })
+    pendingAudioDecodes.set(cacheKey, entry)
+    cacheSongAudio(decodedAudioBufferCache, cacheKey, entry, MAX_DECODED_AUDIO_TRACKS)
+    const clearPending = () => {
+        if (pendingAudioDecodes.get(cacheKey) === entry) {
+            pendingAudioDecodes.delete(cacheKey)
+        }
+    }
+    void entry.promise.then(clearPending, clearPending)
+    return entry.promise
 }
 
 async function populateSongSelect() {
