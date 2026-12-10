@@ -679,6 +679,7 @@ class GranularEngine {
         this.startPlayhead = 0
         this.startContextTime = 0
         this.speed = 1
+        this.sources = new Set()
     }
 
     start(startPlayhead, speed, startContextTime) {
@@ -693,6 +694,8 @@ class GranularEngine {
     stop() {
         clearTimeout(this.timer)
         this.timer = null
+        this.sources.forEach((source) => source.stop())
+        this.sources.clear()
     }
 
     scheduleAheadLoop = () => {
@@ -702,7 +705,7 @@ class GranularEngine {
             const bufferPosition = this.startPlayhead + (this.nextGrainTime - this.startContextTime) * this.speed
 
             if (duration > 0 && bufferPosition >= duration) {
-                this.stop()
+                this.timer = null
                 return
             }
 
@@ -732,6 +735,8 @@ class GranularEngine {
             const source = this.audioContext.createBufferSource()
             source.buffer = buffer
             source.connect(envelope)
+            this.sources.add(source)
+            source.onended = () => this.sources.delete(source)
             source.start(grainTime, jitteredPosition, grainDuration)
             source.stop(grainTime + grainDuration + 0.01)
         })
@@ -1178,8 +1183,8 @@ function startPlayback() {
 
         stopSourceNodes()
         activePlaybackSpeed = playbackSpeed
-        playbackStartedAt = audioContext.currentTime
-        const when = playbackStartedAt + 0.05
+        playbackStartedAt = audioContext.currentTime + 0.05
+        const when = playbackStartedAt
 
         if (Math.abs(activePlaybackSpeed - 1) < 0.001) {
             sourceNodes = []
@@ -1272,7 +1277,7 @@ function getCurrentPlayhead() {
         if (!isPlaying || !audioContext) {
             return playhead
         }
-        return playhead + (audioContext.currentTime - playbackStartedAt) * activePlaybackSpeed
+        return playhead + Math.max(0, audioContext.currentTime - playbackStartedAt) * activePlaybackSpeed
     } catch (error) {
         console.error('Error during getCurrentPlayhead', error)
     }
@@ -1484,9 +1489,7 @@ trackProgressSlider.addEventListener('change', (event) => {
 
 if (speedControl) {
     speedControl.addEventListener('input', (event) => {
-        if (speedLabel) {
-            speedLabel.textContent = `${event.target.value}x`
-        }
+        changeSpeed(event.target.value)
     })
 }
 
