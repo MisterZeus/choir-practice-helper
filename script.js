@@ -4,7 +4,12 @@ const fastForwardButton = document.getElementById('fastForward')
 const playPauseButton = document.getElementById('playPause')
 const stopButton = document.getElementById('stop')
 const audioStatus = document.getElementById('audioStatus')
-const audioOutput = document.getElementById('audioOutput')
+// Created in script, like the ZZ Test Song's media element (which shows the Android media player), rather than written in the HTML.
+const audioOutput = document.createElement('audio')
+audioOutput.id = 'audioOutput'
+audioOutput.preload = 'auto'
+audioOutput.playsInline = true
+document.getElementById('audioOutputContainer').appendChild(audioOutput)
 const trackProgressContainer = document.getElementById('trackProgressContainer')
 const speedContainer = document.getElementById('speedContainer')
 const backingVolumeControl = document.getElementById('backingVolumeControl')
@@ -398,8 +403,14 @@ function syncSilentTrack() {
         return
     }
     try {
-        audioOutput.playbackRate = activePlaybackSpeed
-        audioOutput.currentTime = Math.min(playhead, songDuration)
+        // Avoid redundant writes: touching playbackRate or currentTime right after play() can disturb the media notification.
+        const target = Math.min(playhead, songDuration)
+        if (audioOutput.playbackRate !== activePlaybackSpeed) {
+            audioOutput.playbackRate = activePlaybackSpeed
+        }
+        if (!(Math.abs(audioOutput.currentTime - target) <= 0.05)) {
+            audioOutput.currentTime = target
+        }
     } catch (error) {
         console.warn('Unable to synchronize the silent media track.', error)
     }

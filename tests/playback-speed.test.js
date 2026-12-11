@@ -41,7 +41,11 @@ function createApp(duration = 30, options = {}) {
             }
             return elements.get(id)
         },
-        createElement,
+        createElement(tag) {
+            const element = createElement()
+            if (tag === 'audio') elements.set('audioOutput', element)
+            return element
+        },
         addEventListener() {},
     }
     const sources = []
