@@ -25,6 +25,8 @@ function createApp(duration = 30, options = {}) {
                 return Promise.resolve()
             },
             pause() { this.paused = true },
+            removeAttribute(name) { delete this[name] },
+            load() {},
             querySelectorAll(selector) {
                 const className = selector.split('.')[1]
                 return this.children.flatMap((row) => row.children.filter((child) => child.className === className))
@@ -80,6 +82,7 @@ function createApp(duration = 30, options = {}) {
         TypeError,
         URLSearchParams,
         URL,
+        Blob,
         console,
         fetch: options.fetch || (async () => ({ ok: true, text: async () => '' })),
         setTimeout: () => 1,
@@ -172,13 +175,12 @@ test('media session follows playback, seeking, speed, and song changes', async (
     assert.equal(positions.at(-1).position, 0)
 })
 
-test('routes the mixer through a media element and synchronizes its playback', async () => {
+test('plays the mixer directly and keeps a silent media element in step with it', async () => {
     const app = createApp()
     vm.runInContext('gainNodes = []', app.context)
     await app.context.setupAudio()
     const output = app.elements.get('audioOutput')
-    assert.equal(output.srcObject, app.streamDestination.stream)
-    assert.deepEqual(app.connections, [app.streamDestination])
+    assert.deepEqual(app.connections, [app.audio.destination])
 
     await app.context.playPause()
     assert.equal(output.paused, false)
@@ -203,15 +205,54 @@ test('routes the mixer through a media element and synchronizes its playback', a
     assert.equal(output.paused, true)
 })
 
-test('uses direct Web Audio output when media streams are unavailable', async () => {
-    const app = createApp(30, { noStream: true })
+test('the silent track matches the song length, follows seeks and speed, and is released on song change', async () => {
+    const app = createApp(30)
+    vm.runInContext(`URL = { createObjectURL: (blob) => { const url = 'blob:' + (++globalThis.counter); globalThis.blobs.push(blob); return url }, revokeObjectURL: (url) => globalThis.revoked.push(url) }`, app.context)
+    app.context.counter = 0
+    app.context.blobs = []
+    app.context.revoked = []
     vm.runInContext('gainNodes = []', app.context)
-    await app.context.setupAudio()
-    assert.deepEqual(app.connections, [app.audio.destination])
+    const output = app.elements.get('audioOutput')
+
     await app.context.playPause()
-    assert.equal(vm.runInContext('isPlaying', app.context), true)
+    assert.equal(output.src, 'blob:1')
+    assert.deepEqual(Array.from(app.context.revoked), [])
+    const wav = Buffer.from(await app.context.blobs[0].arrayBuffer())
+    assert.equal(wav.readUInt32LE(24), 8000)
+    assert.equal(wav.readUInt32LE(40), 30 * 8000)
+    assert.equal(wav.length, 44 + 30 * 8000)
+    assert.equal(output.paused, false)
+
+    app.audio.currentTime = 5
+    const slider = app.elements.get('trackProgress')
+    slider.value = '50'
+    slider.listeners.input({ target: slider })
+    slider.listeners.change({ target: slider })
+    assert.equal(output.currentTime, 15)
+    app.changeSpeed('0.6')
+    assert.equal(output.playbackRate, 0.6)
+
+    output.currentTime = 1
+    output.listeners.timeupdate()
+    assert.ok(Math.abs(output.currentTime - vm.runInContext('playhead', app.context)) < 1e-9)
+    const aligned = output.currentTime
+    output.currentTime = aligned + 0.1
+    output.listeners.timeupdate()
+    assert.equal(output.currentTime, aligned + 0.1)
+
+    app.context.resetUiForNewSong()
+    assert.deepEqual(Array.from(app.context.revoked), ['blob:1'])
+    assert.equal(output.src, undefined)
 })
 
+test('a short silent primer starts the media element before the song has loaded', async () => {
+    const app = createApp(30, { playError: new Error('blocked') })
+    vm.runInContext("trackBuffers = []; URL = { createObjectURL: (blob) => { globalThis.blobs.push(blob); return 'blob:primer' }, revokeObjectURL() {} }", app.context)
+    app.context.blobs = []
+    await app.context.playPause()
+    assert.equal(app.elements.get('audioOutput').src, 'blob:primer')
+    assert.equal(app.context.blobs[0].size, 44 + 8000)
+})
 test('reports media element playback failures without starting the mixer', async () => {
     const app = createApp(30, { playError: new Error('blocked') })
     await app.context.playPause()
