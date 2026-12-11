@@ -4,6 +4,7 @@ const fastForwardButton = document.getElementById('fastForward')
 const playPauseButton = document.getElementById('playPause')
 const stopButton = document.getElementById('stop')
 const audioStatus = document.getElementById('audioStatus')
+const audioOutput = document.getElementById('audioOutput')
 const trackProgressContainer = document.getElementById('trackProgressContainer')
 const speedContainer = document.getElementById('speedContainer')
 const backingVolumeControl = document.getElementById('backingVolumeControl')
@@ -60,8 +61,10 @@ function updateUrlFromState() {
 
 function resetUiForNewSong() {
     songLoadGeneration += 1
+    playbackRequestId += 1
     isLoadingAudio = false
     stopSourceNodes()
+    audioOutput.pause()
     void releaseWakeLock()
     updateMediaSessionPlaybackState('none')
     if ('mediaSession' in navigator) {
@@ -314,6 +317,16 @@ function getSharedAudioContext() {
             if (isPlaying && (audioContext.state === 'suspended' || audioContext.state === 'interrupted')) {
                 void audioContext.resume()
             }
+        }
+    }
+
+    if (!audioOutputNode) {
+        if (typeof audioContext.createMediaStreamDestination === 'function' && 'srcObject' in audioOutput) {
+            audioOutputNode = audioContext.createMediaStreamDestination()
+            audioOutput.srcObject = audioOutputNode.stream
+        } else {
+            console.warn('Media stream audio output is not supported; using direct Web Audio output.')
+            audioOutputNode = audioContext.destination
         }
     }
 
@@ -687,6 +700,9 @@ let heroTrackIndex = -1
 let backingVolume = parseFloat(backingVolumeSlider.value)
 
 let audioContext
+let audioOutputNode
+let isStartingPlayback = false
+let playbackRequestId = 0
 let trackBuffers = []
 let gainNodes = []
 let panners = []
@@ -933,26 +949,49 @@ function fastForward() {
 }
 
 async function playPause() {
+    if (isLoadingAudio || isStartingPlayback) {
+        return
+    }
+
+    if (isPlaying) {
+        pausePlayback()
+        return
+    }
+
+    const loadGeneration = songLoadGeneration
+    const requestId = ++playbackRequestId
+    const isCurrentRequest = () => requestId === playbackRequestId && loadGeneration === songLoadGeneration
+    isStartingPlayback = true
     try {
-        if (isLoadingAudio) {
+        getSharedAudioContext()
+        const resumePromise = audioContext.state === 'suspended' ? audioContext.resume() : Promise.resolve()
+        const outputPromise = audioOutputNode !== audioContext.destination ? audioOutput.play() : Promise.resolve()
+        await Promise.all([resumePromise, outputPromise])
+        if (!isCurrentRequest()) {
             return
         }
 
         if (!audioContext || trackBuffers.length === 0) {
             if (!await setupAudio()) {
+                if (isCurrentRequest()) {
+                    audioOutput.pause()
+                }
                 return
             }
+        }
+
+        if (!isCurrentRequest()) {
+            return
         }
 
         if (audioContext.state === 'suspended') {
             await audioContext.resume()
         }
 
-        if (isPaused) {
-            startPlayback()
-        } else {
-            pausePlayback()
+        if (!isCurrentRequest()) {
+            return
         }
+        startPlayback()
 
         if (is_iOS_Safari && isPlaying) {
             safariWarning.textContent = "⚠️ Safari detected." +
@@ -963,19 +1002,51 @@ async function playPause() {
         stopButton.disabled = false
         stopButton.textContent = '⏹️'
     } catch (error) {
+        if (!isCurrentRequest()) {
+            return
+        }
         console.error('Error during audio setup', error)
-        setStatus('Error during audio setup.'
-            + ' On iOS Safari, audio files may need to be re-encoded to AAC for reliable playback.')
-        return
+        audioOutput.pause()
+        setStatus('Unable to start audio playback. Please try again.')
+    } finally {
+        isStartingPlayback = false
     }
 }
 
+audioOutput.addEventListener('play', () => {
+    if (!audioOutput.paused && !isPlaying && !isStartingPlayback && !isSeeking && trackBuffers.length > 0) {
+        void playPause()
+    }
+})
+
+audioOutput.addEventListener('pause', () => {
+    if (!audioOutput.paused) {
+        return
+    }
+    if (isStartingPlayback) {
+        playbackRequestId += 1
+    } else if (isPlaying) {
+        pausePlayback()
+    }
+})
+
+audioOutput.addEventListener('error', () => {
+    console.error('Error playing media stream', audioOutput.error)
+    playbackRequestId += 1
+    if (isPlaying) {
+        pausePlayback()
+    }
+    setStatus('Unable to play the audio output.')
+})
+
 function stop() {
     try {
+        playbackRequestId += 1
         stopSourceNodes()
         playhead = 0
         isPlaying = false
         isPaused = true
+        audioOutput.pause()
         isSeeking = false
         resumePlaybackAfterSeeking = false
         clearInterval(progressTimer)
@@ -1042,8 +1113,6 @@ document.addEventListener('visibilitychange', () => {
     }
 })
 
-// Registering a Media Session tells mobile OSes this page is playing real media, which grants lock-screen
-// controls and exempts audio playback from the background-tab throttling/suspension that would otherwise apply.
 function setupMediaSession() {
     if (!('mediaSession' in navigator)) {
         console.log('Media Session: API not supported in this browser.')
@@ -1160,7 +1229,7 @@ async function setupAudio() {
                 const panSlider = panningSliders[index]
                 panner.pan.value = panSlider ? parseFloat(panSlider.value) : 0
 
-                gainNode.connect(panner).connect(audioContext.destination)
+                gainNode.connect(panner).connect(audioOutputNode)
 
                 gainNodes[index] = gainNode
                 panners[index] = panner
@@ -1320,7 +1389,7 @@ function startPlayback() {
     }
 }
 
-function pausePlayback() {
+function pausePlayback(keepOutputPlaying = false) {
     try {
         if (!isPlaying) {
             return
@@ -1330,6 +1399,9 @@ function pausePlayback() {
         stopSourceNodes()
         isPlaying = false
         isPaused = true
+        if (!keepOutputPlaying) {
+            audioOutput.pause()
+        }
         clearInterval(progressTimer)
         playPauseButton.textContent = '▶️'
         playPauseButton.setAttribute('aria-label', 'Play audio')
@@ -1435,6 +1507,7 @@ function updateTrackProgress() {
             stopSourceNodes()
             isPlaying = false
             isPaused = true
+            audioOutput.pause()
             clearInterval(progressTimer)
             playPauseButton.textContent = '▶️'
             void releaseWakeLock()
@@ -1579,7 +1652,7 @@ trackProgressSlider.addEventListener('input', (event) => {
     if (!isSeeking) {
         resumePlaybackAfterSeeking = isPlaying
         isSeeking = true
-        pausePlayback()
+        pausePlayback(true)
     }
     progressLabel.textContent = `${formatTime((event.target.value / 100) * getTrackDuration())} / ${formatTime(getTrackDuration())}`
     seekTrack(event.target.value, false)

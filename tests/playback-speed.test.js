@@ -9,6 +9,8 @@ function createApp(duration = 30, options = {}) {
     function createElement() {
         return {
             value: '1',
+            srcObject: null,
+            paused: true,
             listeners: {},
             children: [],
             attributes: {},
@@ -17,6 +19,12 @@ function createApp(duration = 30, options = {}) {
             append(...children) { this.children.push(...children) },
             appendChild(child) { this.children.push(child) },
             replaceChildren() { this.children = [] },
+            play() {
+                if (options.playError) return Promise.reject(options.playError)
+                this.paused = false
+                return Promise.resolve()
+            },
+            pause() { this.paused = true },
             querySelectorAll(selector) {
                 const className = selector.split('.')[1]
                 return this.children.flatMap((row) => row.children.filter((child) => child.className === className))
@@ -35,14 +43,18 @@ function createApp(duration = 30, options = {}) {
         addEventListener() {},
     }
     const sources = []
+    const streamDestination = { stream: {} }
+    const connections = []
     const audio = {
         currentTime: 0,
         state: 'running',
+        destination: {},
+        createMediaStreamDestination: options.noStream ? undefined : () => streamDestination,
         createGain() {
             return { connect(node) { return node }, gain: { setValueCurveAtTime() {} } }
         },
         createStereoPanner() {
-            return { pan: { value: 0 }, connect() {} }
+            return { pan: { value: 0 }, connect(node) { connections.push(node) } }
         },
         createBufferSource() {
             const source = {
@@ -90,7 +102,7 @@ function createApp(duration = 30, options = {}) {
         slider.value = value
         slider.listeners.input({ target: slider })
     }
-    return { context, audio, sources, elements, changeSpeed }
+    return { context, audio, sources, elements, changeSpeed, streamDestination, connections }
 }
 
 test('changing speed while paused applies it when playback starts', () => {
@@ -138,6 +150,7 @@ test('media session follows playback, seeking, speed, and song changes', async (
     handlers.seekto({ seekTime: 12 })
     assert.equal(positions.at(-1).position, 12)
     await handlers.play()
+    await new Promise((resolve) => setImmediate(resolve))
     assert.equal(mediaSession.playbackState, 'playing')
     assert.equal(positions.at(-1).playbackRate, 0.6)
 
@@ -157,6 +170,93 @@ test('media session follows playback, seeking, speed, and song changes', async (
     handlers.stop()
     assert.equal(mediaSession.playbackState, 'none')
     assert.equal(positions.at(-1).position, 0)
+})
+
+test('routes the mixer through a media element and synchronizes its playback', async () => {
+    const app = createApp()
+    vm.runInContext('gainNodes = []', app.context)
+    await app.context.setupAudio()
+    const output = app.elements.get('audioOutput')
+    assert.equal(output.srcObject, app.streamDestination.stream)
+    assert.deepEqual(app.connections, [app.streamDestination])
+
+    await app.context.playPause()
+    assert.equal(output.paused, false)
+    assert.equal(vm.runInContext('isPlaying', app.context), true)
+    app.audio.currentTime = 3.05
+    output.paused = true
+    output.listeners.pause()
+    assert.equal(vm.runInContext('isPlaying', app.context), false)
+    assert.ok(Math.abs(vm.runInContext('playhead', app.context) - 3) < 1e-9)
+
+    output.paused = false
+    output.listeners.play()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(vm.runInContext('isPlaying', app.context), true)
+    const slider = app.elements.get('trackProgress')
+    slider.value = '50'
+    slider.listeners.input({ target: slider })
+    assert.equal(output.paused, false)
+    slider.listeners.change({ target: slider })
+    assert.equal(vm.runInContext('isPlaying', app.context), true)
+    app.context.stop()
+    assert.equal(output.paused, true)
+})
+
+test('uses direct Web Audio output when media streams are unavailable', async () => {
+    const app = createApp(30, { noStream: true })
+    vm.runInContext('gainNodes = []', app.context)
+    await app.context.setupAudio()
+    assert.deepEqual(app.connections, [app.audio.destination])
+    await app.context.playPause()
+    assert.equal(vm.runInContext('isPlaying', app.context), true)
+})
+
+test('reports media element playback failures without starting the mixer', async () => {
+    const app = createApp(30, { playError: new Error('blocked') })
+    await app.context.playPause()
+    assert.equal(vm.runInContext('isPlaying', app.context), false)
+    assert.equal(app.sources.length, 0)
+    assert.match(app.elements.get('audioStatus').textContent, /Unable to start audio playback/)
+})
+
+test('stopping while audio output is starting prevents stale playback', async () => {
+    const app = createApp()
+    const output = app.elements.get('audioOutput')
+    let finishPlay
+    output.play = () => new Promise((resolve) => { finishPlay = resolve })
+    const start = app.context.playPause()
+    app.context.stop()
+    finishPlay()
+    await start
+    assert.equal(vm.runInContext('isPlaying', app.context), false)
+    assert.equal(app.sources.length, 0)
+    assert.equal(output.paused, true)
+})
+
+test('a native pause during loading prevents the mixer from starting', async () => {
+    let finishDownload
+    const download = new Promise((resolve) => { finishDownload = resolve })
+    const app = createApp(30, {
+        OfflineAudioContext: class {
+            async decodeAudioData() { return { duration: 30 } }
+        },
+        fetch: async (url) => url === './songs/audio_paths.txt'
+            ? { ok: true, text: async () => 'Test/soprano.opus' }
+            : download,
+    })
+    vm.runInContext("songFolder = 'Test'; trackBuffers = []; gainNodes = []", app.context)
+    const start = app.context.playPause()
+    await new Promise((resolve) => setImmediate(resolve))
+    const output = app.elements.get('audioOutput')
+    assert.equal(output.paused, false)
+    output.paused = true
+    output.listeners.pause()
+    finishDownload({ ok: true, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(1) }) })
+    await start
+    assert.equal(vm.runInContext('isPlaying', app.context), false)
+    assert.equal(app.sources.length, 0)
+    assert.equal(output.paused, true)
 })
 
 test('media session reports when a song finishes naturally', () => {
