@@ -161,9 +161,10 @@ test('media session follows playback, seeking, speed, and song changes', async (
     assert.equal(mediaSession.playbackState, 'playing')
     assert.ok(Math.abs(positions.at(-1).position - 20) < 1e-9)
     handlers.seekto({ seekTime: 100 })
-    assert.equal(mediaSession.playbackState, 'none')
+    assert.equal(mediaSession.playbackState, 'paused')
     assert.equal(positions.at(-1).position, 30)
     app.context.resetUiForNewSong()
+    assert.equal(mediaSession.playbackState, 'none')
     assert.equal(mediaSession.metadata, null)
     assert.equal(positions.at(-1), undefined)
 
@@ -171,7 +172,7 @@ test('media session follows playback, seeking, speed, and song changes', async (
     app.context.startPlayback()
     assert.equal(mediaSession.metadata.title, 'Another Song')
     handlers.stop()
-    assert.equal(mediaSession.playbackState, 'none')
+    assert.equal(mediaSession.playbackState, 'paused')
     assert.equal(positions.at(-1).position, 0)
 })
 
@@ -314,7 +315,7 @@ test('media session reports when a song finishes naturally', () => {
     app.context.startPlayback()
     app.audio.currentTime = 31
     app.context.updateTrackProgress()
-    assert.equal(mediaSession.playbackState, 'none')
+    assert.equal(mediaSession.playbackState, 'paused')
     assert.equal(positions.at(-1).position, 30)
 })
 

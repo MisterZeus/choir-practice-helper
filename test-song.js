@@ -96,9 +96,6 @@ window.testSong = (() => {
         position = 0
         tracks.forEach((track) => { track.currentTime = 0 })
         stopButton.disabled = true
-        if ('mediaSession' in navigator) {
-            navigator.mediaSession.playbackState = 'none'
-        }
         updateProgress()
     }
 

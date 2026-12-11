@@ -123,7 +123,6 @@ window.silentTestSong = (() => {
         pause()
         if (audio) audio.currentTime = 0
         stopButton.disabled = true
-        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'
         updateProgress()
     }
 
