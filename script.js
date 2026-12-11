@@ -338,6 +338,10 @@ function getSharedAudioContext() {
 // A silent <audio> track as long as the song makes mobile browsers show OS media controls and keep playing with the
 // screen locked. Web Audio stays the master clock (sample-accurate, tightly loaded); the silent track only follows it.
 const SILENT_TRACK_SAMPLE_RATE = 8000
+// Firefox Android appears to create its media notification only for audible media, so the track holds a 30 Hz sine at
+// about -50 dBFS: far below what a phone speaker can reproduce, but not digital silence.
+const SILENT_TRACK_TONE_HZ = 30
+const SILENT_TRACK_TONE_AMPLITUDE = 100
 const SILENT_TRACK_PRIMER_SECONDS = 1
 const SILENT_TRACK_DRIFT_SECONDS = 0.25
 let silentTrackUrl = null
@@ -356,18 +360,26 @@ function createSilentWavBlob(duration) {
         }
     }
     writeText(0, 'RIFF')
-    view.setUint32(4, 36 + sampleCount, true)
+    const dataBytes = sampleCount * 2
+    if (dataBytes > 0xffffffff - 36) {
+        throw new Error('The song duration is not supported.')
+    }
+    view.setUint32(4, 36 + dataBytes, true)
     writeText(8, 'WAVEfmt ')
     view.setUint32(16, 16, true)
     view.setUint16(20, 1, true) // PCM
     view.setUint16(22, 1, true) // mono
     view.setUint32(24, SILENT_TRACK_SAMPLE_RATE, true)
-    view.setUint32(28, SILENT_TRACK_SAMPLE_RATE, true)
-    view.setUint16(32, 1, true)
-    view.setUint16(34, 8, true)
+    view.setUint32(28, SILENT_TRACK_SAMPLE_RATE * 2, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
     writeText(36, 'data')
-    view.setUint32(40, sampleCount, true)
-    return new Blob([header, new Uint8Array(sampleCount).fill(128)], { type: 'audio/wav' })
+    view.setUint32(40, dataBytes, true)
+    const samples = new Int16Array(sampleCount)
+    for (let index = 0; index < sampleCount; index += 1) {
+        samples[index] = Math.round(SILENT_TRACK_TONE_AMPLITUDE * Math.sin(2 * Math.PI * SILENT_TRACK_TONE_HZ * index / SILENT_TRACK_SAMPLE_RATE))
+    }
+    return new Blob([header, samples], { type: 'audio/wav' })
 }
 
 // Returns true if the element's source changed. Before the song is decoded a short primer track is used, so that
