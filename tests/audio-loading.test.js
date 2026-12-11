@@ -17,9 +17,10 @@ function deferred() {
 function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.opus') {
     const downloads = []
     const decodes = []
-    const element = { value: '1', addEventListener() { } }
+    const element = { value: '1', addEventListener() { }, appendChild() { } }
     const document = {
         getElementById(id) { return id === 'songSelect' ? null : element },
+        createElement() { return { addEventListener() { } } },
         addEventListener() { },
     }
     class OfflineAudioContext {
