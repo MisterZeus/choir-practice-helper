@@ -87,7 +87,7 @@ function createApp(duration = 30, options = {}) {
         URLSearchParams,
         URL,
         Blob,
-        console,
+        console: options.console || console,
         fetch: options.fetch || (async () => ({ ok: true, text: async () => '' })),
         setTimeout: () => 1,
         clearTimeout() {},
@@ -111,6 +111,16 @@ function createApp(duration = 30, options = {}) {
     }
     return { context, audio, sources, elements, changeSpeed, streamDestination, connections }
 }
+
+test('speed labels use one decimal place for integer speeds', () => {
+    const app = createApp()
+
+    app.changeSpeed('1')
+    assert.equal(app.elements.get('speedLabel').textContent, '1.0x')
+
+    app.changeSpeed('2')
+    assert.equal(app.elements.get('speedLabel').textContent, '2.0x')
+})
 
 test('changing speed while paused applies it when playback starts', () => {
     const app = createApp()
@@ -405,6 +415,60 @@ test('finishing grain scheduling leaves the last grains playing', () => {
     app.context.startPlayback()
     assert.ok(app.sources.length > 0)
     assert.ok(app.sources.every((source) => source.stops.length === 1 && source.stops[0] > 0))
+})
+
+for (const speed of [0.6, 0.8]) {
+    test(`granular playback at ${speed}x recovers from delayed timers without scheduling stale grains`, () => {
+        const warnings = []
+        const logs = []
+        const testConsole = Object.create(console)
+        testConsole.warn = (...args) => warnings.push(args)
+        testConsole.debug = (...args) => logs.push(args)
+        const app = createApp(30, { console: testConsole })
+        vm.runInContext('trackBuffers = [{ duration }, { duration }]; gainNodes = [{}, {}]', app.context)
+        app.changeSpeed(String(speed))
+        app.context.startPlayback()
+
+        app.audio.currentTime = 0.15
+        vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+        assert.equal(warnings.length, 0)
+
+        const previousCount = app.sources.length
+        app.audio.currentTime = 3
+        vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+        const recovered = app.sources.slice(previousCount)
+        assert.ok(recovered.length > 0 && recovered.length <= 20, `unexpected source count: ${recovered.length}`)
+        for (let index = 0; index < recovered.length; index += 2) {
+            const [time, position] = recovered[index].startArgs
+            assert.ok(time >= 3)
+            assert.ok(Math.abs(position - (time - 0.003 - 0.05) * speed) < 1e-9)
+            assert.deepEqual(recovered[index + 1].startArgs, recovered[index].startArgs)
+        }
+        assert.match(warnings[0][0], /fell behind/)
+        assert.ok(warnings[0][1].latenessSeconds > 2)
+
+        app.audio.currentTime = 4
+        vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+        assert.equal(warnings.length, 1)
+        app.audio.currentTime = 11
+        vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+        assert.equal(warnings.length, 2)
+        assert.ok(logs.some(([message, details]) => message === 'Granular scheduler status' && details.lateBatches === 3))
+
+        app.context.stopSourceNodes()
+        assert.ok(logs.some(([message, details]) => message === 'Granular playback stopped' && details.lateBatches === 3))
+    })
+}
+
+test('a delayed granular scheduler does not restart playback after the song end', () => {
+    const app = createApp(1)
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+    const previousCount = app.sources.length
+    app.audio.currentTime = 3
+    vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+    assert.equal(app.sources.length, previousCount)
+    assert.equal(vm.runInContext('granularEngine.timer', app.context), null)
 })
 
 test('panning sliders update their audio tracks, including after changing songs', async () => {
