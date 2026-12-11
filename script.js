@@ -68,6 +68,7 @@ function resetUiForNewSong() {
     isLoadingAudio = false
     stopSourceNodes()
     audioOutput.pause()
+    clearSilentTrack()
     void releaseWakeLock()
     updateMediaSessionPlaybackState('none')
     if ('mediaSession' in navigator) {
@@ -323,17 +324,83 @@ function getSharedAudioContext() {
         }
     }
 
-    if (!audioOutputNode) {
-        if (typeof audioContext.createMediaStreamDestination === 'function' && 'srcObject' in audioOutput) {
-            audioOutputNode = audioContext.createMediaStreamDestination()
-            audioOutput.srcObject = audioOutputNode.stream
-        } else {
-            console.warn('Media stream audio output is not supported; using direct Web Audio output.')
-            audioOutputNode = audioContext.destination
+    return audioContext
+}
+
+// A silent <audio> track as long as the song makes mobile browsers show OS media controls and keep playing with the
+// screen locked. Web Audio stays the master clock (sample-accurate, tightly loaded); the silent track only follows it.
+const SILENT_TRACK_SAMPLE_RATE = 8000
+const SILENT_TRACK_PRIMER_SECONDS = 1
+const SILENT_TRACK_DRIFT_SECONDS = 0.25
+let silentTrackUrl = null
+let silentTrackDuration = 0
+
+function createSilentWavBlob(duration) {
+    const sampleCount = Math.round(duration * SILENT_TRACK_SAMPLE_RATE)
+    if (!Number.isSafeInteger(sampleCount) || sampleCount < 1 || sampleCount > 0xffffffff - 36) {
+        throw new Error('The song duration is not supported.')
+    }
+    const header = new ArrayBuffer(44)
+    const view = new DataView(header)
+    const writeText = (offset, text) => {
+        for (let index = 0; index < text.length; index += 1) {
+            view.setUint8(offset + index, text.charCodeAt(index))
         }
     }
+    writeText(0, 'RIFF')
+    view.setUint32(4, 36 + sampleCount, true)
+    writeText(8, 'WAVEfmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true) // PCM
+    view.setUint16(22, 1, true) // mono
+    view.setUint32(24, SILENT_TRACK_SAMPLE_RATE, true)
+    view.setUint32(28, SILENT_TRACK_SAMPLE_RATE, true)
+    view.setUint16(32, 1, true)
+    view.setUint16(34, 8, true)
+    writeText(36, 'data')
+    view.setUint32(40, sampleCount, true)
+    return new Blob([header, new Uint8Array(sampleCount).fill(128)], { type: 'audio/wav' })
+}
 
-    return audioContext
+// Returns true if the element's source changed. Before the song is decoded a short primer track is used, so that
+// audioOutput.play() can still run inside the user's gesture.
+function loadSilentTrack(songDuration) {
+    const target = songDuration > 0 ? songDuration : SILENT_TRACK_PRIMER_SECONDS
+    if (silentTrackUrl && silentTrackDuration === target) {
+        return false
+    }
+    const previousUrl = silentTrackUrl
+    silentTrackUrl = URL.createObjectURL(createSilentWavBlob(target))
+    silentTrackDuration = target
+    audioOutput.src = silentTrackUrl
+    if (previousUrl) {
+        URL.revokeObjectURL(previousUrl)
+    }
+    return true
+}
+
+function clearSilentTrack() {
+    if (!silentTrackUrl) {
+        return
+    }
+    URL.revokeObjectURL(silentTrackUrl)
+    silentTrackUrl = null
+    silentTrackDuration = 0
+    audioOutput.removeAttribute('src')
+    audioOutput.load()
+}
+
+function syncSilentTrack() {
+    const songDuration = getTrackDuration()
+    if (!silentTrackUrl || !(songDuration > 0) || silentTrackDuration !== songDuration) {
+        return
+    }
+    try {
+        audioOutput.playbackRate = activePlaybackSpeed
+        audioOutput.currentTime = Math.min(playhead, songDuration)
+    } catch (error) {
+        console.warn('Unable to synchronize the silent media track.', error)
+    }
 }
 
 let decodingAudioContext
@@ -732,7 +799,6 @@ let heroTrackIndex = -1
 let backingVolume = parseFloat(backingVolumeSlider.value)
 
 let audioContext
-let audioOutputNode
 let isStartingPlayback = false
 let playbackRequestId = 0
 let trackBuffers = []
@@ -997,8 +1063,8 @@ async function playPause() {
     try {
         getSharedAudioContext()
         const resumePromise = audioContext.state === 'suspended' ? audioContext.resume() : Promise.resolve()
-        const outputPromise = audioOutputNode !== audioContext.destination ? audioOutput.play() : Promise.resolve()
-        await Promise.all([resumePromise, outputPromise])
+        loadSilentTrack(getTrackDuration())
+        await Promise.all([resumePromise, audioOutput.play()])
         if (!isCurrentRequest()) {
             return
         }
@@ -1022,6 +1088,14 @@ async function playPause() {
 
         if (!isCurrentRequest()) {
             return
+        }
+
+        // The song length is now known, so swap the primer for a silent track of the right length.
+        if (loadSilentTrack(getTrackDuration())) {
+            await audioOutput.play()
+            if (!isCurrentRequest()) {
+                return
+            }
         }
         startPlayback()
 
@@ -1062,8 +1136,15 @@ audioOutput.addEventListener('pause', () => {
     }
 })
 
+audioOutput.addEventListener('timeupdate', () => {
+    if (isPlaying && !isSeeking && !isStartingPlayback
+        && Math.abs(audioOutput.currentTime - getCurrentPlayhead()) > SILENT_TRACK_DRIFT_SECONDS) {
+        syncSilentTrack()
+    }
+})
+
 audioOutput.addEventListener('error', () => {
-    console.error('Error playing media stream', audioOutput.error)
+    console.error('Error playing silent media track', audioOutput.error)
     playbackRequestId += 1
     if (isPlaying) {
         pausePlayback()
@@ -1139,7 +1220,7 @@ async function releaseWakeLock() {
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && isPlaying) {
         void requestWakeLock()
-        if (audioContext && audioContext.state === 'suspended') {
+        if (audioContext && (audioContext.state === 'suspended' || audioContext.state === 'interrupted')) {
             void audioContext.resume()
         }
     }
@@ -1261,7 +1342,7 @@ async function setupAudio() {
                 const panSlider = panningSliders[index]
                 panner.pan.value = panSlider ? parseFloat(panSlider.value) : 0
 
-                gainNode.connect(panner).connect(audioOutputNode)
+                gainNode.connect(panner).connect(audioContext.destination)
 
                 gainNodes[index] = gainNode
                 panners[index] = panner
@@ -1402,6 +1483,8 @@ function startPlayback() {
             }
             granularEngine.start(playhead, activePlaybackSpeed, when)
         }
+
+            syncSilentTrack()
 
         isPlaying = true
         isPaused = false
