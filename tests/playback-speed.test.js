@@ -136,7 +136,6 @@ test('media session follows playback, seeking, speed, and song changes', async (
     assert.equal(mediaSession.metadata.title, 'My Song')
     assert.equal(mediaSession.metadata.artist, 'Brighton Swing Choir')
     assert.equal(mediaSession.metadata.album, 'Choir Practice Helper')
-    assert.equal(mediaSession.metadata.artwork[0].src, './bsclogo_216x216.png')
     assert.equal(mediaSession.playbackState, 'playing')
     assert.equal(positions.at(-1).duration, 30)
 

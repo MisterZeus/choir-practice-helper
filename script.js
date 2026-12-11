@@ -1272,7 +1272,6 @@ function updateMediaSessionMetadata() {
         title: songFolder || 'Choir Practice Helper',
         artist: 'Brighton Swing Choir',
         album: 'Choir Practice Helper',
-        artwork: [{ src: './bsclogo_216x216.png', sizes: '216x216', type: 'image/png' }],
     })
 }
 
