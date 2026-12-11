@@ -55,15 +55,36 @@ function createTestSong(options = {}) {
         setPositionState(state) { positionStates.push(state ? { ...state } : null) },
     }
     if (options.noPositionState) delete mediaSession.setPositionState
-    const window = { AudioContext }
+    const silentRoute = {
+        activations: [],
+        deactivateCount: 0,
+        activate(loadBuffers) { this.activations.push(loadBuffers) },
+        deactivate() { this.deactivateCount += 1 },
+    }
+    const window = { AudioContext, silentTestSong: silentRoute }
     const document = { getElementById: (id) => elements[id], createElement: element }
     const context = vm.createContext({ window, document, navigator: { mediaSession }, console, TypeError })
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'test-song.js'), 'utf8'), context)
-    return { song: window.testSong, elements, contexts, handlers, mediaSession, positionStates }
+    return { song: window.testSong, elements, contexts, handlers, mediaSession, positionStates, silentRoute }
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 const files = ['soprano.opus', 'alto.opus', 'tenor.opus', 'bass.opus']
+
+test('switches to the isolated silent route and restores the existing test routes', () => {
+    const app = createTestSong()
+    const loadBuffers = () => Promise.resolve([])
+    app.song.activate(files, loadBuffers)
+    app.elements.testSongRoute.value = 'silent'
+    app.elements.testSongRoute.dispatch('change')
+    assert.equal(app.silentRoute.activations[0], loadBuffers)
+    assert.equal(app.elements.testSongMedia.children.length, 0)
+    app.elements.testSongRoute.value = 'mixed'
+    app.elements.testSongRoute.dispatch('change')
+    assert.equal(app.silentRoute.deactivateCount, 1)
+    assert.equal(app.elements.testSongMedia.children.length, 4)
+    app.song.deactivate()
+})
 
 test('reports duration and position throughout playback and clears stale session data', async () => {
     const app = createTestSong()

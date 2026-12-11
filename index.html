@@ -8,6 +8,7 @@
             content="default-src 'self'; script-src 'self' 'sha384-2UjvVpptg4JlEVgJI2PdscrjOjPcil/4F1ZvIMJ81CShQnEDSlPI+l4PfogvTLYi'; style-src 'self'; img-src 'self' data: https://greeky.goatcounter.com; connect-src 'self' https://greeky.goatcounter.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
         <title>Choir Practice Helper</title>
         <link rel="stylesheet" href="style.css">
+        <script defer src="silent-test-song.js"></script>
         <script defer src="test-song.js"></script>
         <script defer src="script.js"></script>
         <script data-goatcounter="https://greeky.goatcounter.com/count" async
@@ -43,11 +44,12 @@
             </div>
             <section id="testSongControls" hidden>
                 <h2>Experimental playback test</h2>
-                <p>Uses the Accentuate recordings. Test the plain soprano first, then the mixed voices.</p>
+                <p>Uses the Accentuate recordings to test different playback routes.</p>
                 <label for="testSongRoute">Playback route:</label>
                 <select id="testSongRoute">
                     <option value="plain">Plain audio element (soprano)</option>
                     <option value="mixed">Audio elements through Web Audio (all voices)</option>
+                    <option value="silent">Silent audio element with synchronized Web Audio</option>
                 </select>
                 <p id="testSongStatus" aria-live="polite"></p>
                 <button type="button" id="testSongPlay">Play</button>
