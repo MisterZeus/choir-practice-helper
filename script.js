@@ -453,7 +453,10 @@ async function populateSongSelect() {
         updateUrlFromState()
         if (songFolder === TEST_SONG) {
             normalSongControls.hidden = true
-            window.testSong.activate(getSongFilesFromAudioPaths(audioPaths, TEST_SOURCE_SONG))
+            window.testSong.activate(
+                getSongFilesFromAudioPaths(audioPaths, TEST_SOURCE_SONG),
+                () => preloadSongAudioBuffers(TEST_SOURCE_SONG)
+            )
         } else {
             void preloadSongAudioBuffers(songFolder)
         }
@@ -488,7 +491,7 @@ if (songSelect) {
             const generation = songLoadGeneration
             const files = await refreshSongFiles(TEST_SOURCE_SONG)
             if (generation === songLoadGeneration && songFolder === TEST_SONG) {
-                window.testSong.activate(files)
+                window.testSong.activate(files, () => preloadSongAudioBuffers(TEST_SOURCE_SONG))
             }
             return
         }

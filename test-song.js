@@ -12,6 +12,8 @@ window.testSong = (() => {
 
     let active = false
     let files = []
+    let loadBuffers
+    let currentRoute = 'plain'
     let tracks = []
     let gains = []
     let context = null
@@ -256,27 +258,43 @@ window.testSong = (() => {
     }
 
     playButton.addEventListener('click', () => {
+        if (currentRoute === 'silent') return
         if (playing || starting) pause()
         else void play()
     })
-    stopButton.addEventListener('click', stop)
+    stopButton.addEventListener('click', () => {
+        if (currentRoute !== 'silent') stop()
+    })
     progress.addEventListener('input', () => {
+        if (currentRoute === 'silent') return
         const duration = tracks[0]?.duration
         if (Number.isFinite(duration)) seek(Number(progress.value) * duration / 100)
     })
     route.addEventListener('change', () => {
         if (!active) return
-        disposeTracks()
-        createTracks()
+        if (currentRoute === 'silent') {
+            window.silentTestSong.deactivate()
+        } else {
+            disposeTracks()
+        }
+        currentRoute = route.value
+        if (currentRoute === 'silent') {
+            window.silentTestSong.activate(loadBuffers)
+        } else {
+            createTracks()
+            setupActions()
+        }
     })
     volumes.forEach((slider, index) => slider.addEventListener('input', () => {
         if (gains[index]) gains[index].gain.value = Number(slider.value) / tracks.length
     }))
 
     return {
-        activate(audioFiles) {
+        activate(audioFiles, loadAudioBuffers) {
             active = true
             files = audioFiles
+            loadBuffers = loadAudioBuffers
+            currentRoute = 'plain'
             controls.hidden = false
             route.value = 'plain'
             createTracks()
@@ -285,7 +303,11 @@ window.testSong = (() => {
         deactivate() {
             if (!active) return
             active = false
-            disposeTracks()
+            if (currentRoute === 'silent') {
+                window.silentTestSong.deactivate()
+            } else {
+                disposeTracks()
+            }
             updateSessionPosition(true)
             controls.hidden = true
         },
