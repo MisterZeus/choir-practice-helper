@@ -1315,10 +1315,7 @@ async function setupAudio() {
     try {
         getSharedAudioContext()
 
-        if (audioContext.state === 'suspended') {
-            await audioContext.resume()
-        }
-
+        // Resuming is left to playPause: without a user gesture, resume() can stay pending and would block loading.
         if (trackBuffers.length === 0) {
             await loadAudioBuffers(requestedSong, loadGeneration)
         }
