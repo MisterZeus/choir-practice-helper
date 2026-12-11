@@ -246,6 +246,25 @@ test('the silent track matches the song length, follows seeks and speed, and is 
     assert.equal(output.src, undefined)
 })
 
+test('loading the tracks attaches the real-length silent track before the first tap', async () => {
+    const app = createApp(30, {
+        OfflineAudioContext: class {
+            async decodeAudioData() { return { duration: 30 } }
+        },
+        fetch: async (url) => url === './songs/audio_paths.txt'
+            ? { ok: true, text: async () => 'Test/soprano.opus' }
+            : { ok: true, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(1) }) },
+    })
+    vm.runInContext("songFolder = 'Test'; trackBuffers = []; gainNodes = []; URL = { createObjectURL: (blob) => { globalThis.blobs.push(blob); return 'blob:real' }, revokeObjectURL() {} }", app.context)
+    app.context.blobs = []
+    assert.equal(await app.context.setupAudio(), true)
+    const output = app.elements.get('audioOutput')
+    assert.equal(output.src, 'blob:real')
+    assert.equal(app.context.blobs[0].size, 44 + 30 * 8000)
+    assert.equal(output.loop, false)
+    assert.equal(output.paused, true)
+})
+
 test('a short silent primer starts the media element before the song has loaded', async () => {
     const app = createApp(30, { playError: new Error('blocked') })
     vm.runInContext("trackBuffers = []; URL = { createObjectURL: (blob) => { globalThis.blobs.push(blob); return 'blob:primer' }, revokeObjectURL() {} }", app.context)

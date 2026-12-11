@@ -1429,6 +1429,8 @@ async function loadAudioBuffers(targetFolder = songFolder, loadGeneration = song
         }
 
         trackBuffers = decodedBuffers
+        // Attach the silent media track now, so it is already loaded when the user taps Play.
+        loadSilentTrack(getTrackDuration())
         initializePanningSliders()
 
         stopButton.textContent = '⏹️'
