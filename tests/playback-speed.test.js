@@ -449,6 +449,36 @@ test('finishing grain scheduling leaves the last grains playing', () => {
     assert.ok(app.sources.every((source) => source.stops.length === 1 && source.stops[0] > 0))
 })
 
+test('lighter grains stay overlapping and limit node creation across five tracks', () => {
+    const app = createApp()
+    vm.runInContext(`
+        trackBuffers = Array.from({ length: 5 }, () => ({ duration }))
+        gainNodes = Array.from({ length: 5 }, () => ({}))
+        let seed = 123456789
+        Math.random = () => {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+            return seed / 4294967296
+        }
+    `, app.context)
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+    for (let tick = 1; tick <= 400; tick++) {
+        app.audio.currentTime = tick * 0.025
+        vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+    }
+
+    assert.ok(app.sources.length >= 750 && app.sources.length <= 950, `unexpected source count: ${app.sources.length}`)
+    for (let index = 0; index < app.sources.length; index += 5) {
+        const [start, , duration] = app.sources[index].startArgs
+        assert.ok(Math.abs(duration - 0.16) < 1e-9)
+        assert.ok(app.sources.slice(index, index + 5).every((source) => source.startArgs[0] === start))
+        if (index > 0) {
+            const previous = app.sources[index - 5].startArgs
+            assert.ok(start < previous[0] + previous[2], 'successive grains must overlap')
+        }
+    }
+})
+
 test('granular profiling is opt-in and reports timings, branches and scheduling delay', () => {
     let clock = 0
     const messages = []
