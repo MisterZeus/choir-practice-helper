@@ -64,6 +64,12 @@ function resetUiForNewSong() {
     stopSourceNodes()
     void releaseWakeLock()
     updateMediaSessionPlaybackState('none')
+    if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = null
+        if ('setPositionState' in navigator.mediaSession) {
+            navigator.mediaSession.setPositionState()
+        }
+    }
 
     trackBuffers = []
 
@@ -894,6 +900,7 @@ function rewind() {
             startPlayback()
         } else {
             updateTrackProgress()
+            updateMediaSessionPosition()
         }
     } catch (error) {
         console.error('Error during rewind', error)
@@ -918,6 +925,7 @@ function fastForward() {
             startPlayback()
         } else {
             updateTrackProgress()
+            updateMediaSessionPosition()
         }
     } catch (error) {
         console.error('Error during fastForward', error)
@@ -979,6 +987,7 @@ function stop() {
         updateTrackProgress()
         void releaseWakeLock()
         updateMediaSessionPlaybackState('none')
+        updateMediaSessionPosition()
 
         if (is_iOS_Safari && !isPlaying) {
             safariWarning.textContent = ""
@@ -1041,22 +1050,60 @@ function setupMediaSession() {
         return
     }
 
-    navigator.mediaSession.setActionHandler('play', () => { if (isPaused) { playPause() } })
-    navigator.mediaSession.setActionHandler('pause', () => { if (isPlaying) { playPause() } })
-    navigator.mediaSession.setActionHandler('stop', () => stop())
-    navigator.mediaSession.setActionHandler('seekbackward', () => rewind())
-    navigator.mediaSession.setActionHandler('seekforward', () => fastForward())
+    const seek = (position) => {
+        const duration = getTrackDuration()
+        if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) {
+            return
+        }
+        const target = Math.max(0, Math.min(duration, position))
+        seekTrack(target / duration * 100, isPlaying && target < duration)
+    }
+    const handlers = [
+        ['play', () => { if (isPaused) { void playPause() } }],
+        ['pause', () => { if (isPlaying) { void playPause() } }],
+        ['stop', () => stop()],
+        ['seekbackward', (details) => seek(getCurrentPlayhead() - (details.seekOffset ?? 10))],
+        ['seekforward', (details) => seek(getCurrentPlayhead() + (details.seekOffset ?? 10))],
+        ['seekto', (details) => seek(details.seekTime)],
+    ]
+    for (const [action, handler] of handlers) {
+        try {
+            navigator.mediaSession.setActionHandler(action, handler)
+        } catch (error) {
+            if (!(error instanceof TypeError)) {
+                throw error
+            }
+            console.warn(`Media Session: action "${action}" is not supported.`, error)
+        }
+    }
     console.log('Media Session: action handlers registered.')
 }
 
 function updateMediaSessionMetadata() {
-    if (!('mediaSession' in navigator)) {
+    if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') {
         return
     }
 
     navigator.mediaSession.metadata = new MediaMetadata({
         title: songFolder || 'Choir Practice Helper',
-        artist: 'Choir Practice Helper',
+        artist: 'Brighton Swing Choir',
+        album: 'Choir Practice Helper',
+    })
+}
+
+function updateMediaSessionPosition() {
+    if (!('mediaSession' in navigator) || !('setPositionState' in navigator.mediaSession)) {
+        return
+    }
+    const duration = getTrackDuration()
+    const position = getCurrentPlayhead()
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position)) {
+        return
+    }
+    navigator.mediaSession.setPositionState({
+        duration,
+        position: Math.max(0, Math.min(duration, position)),
+        playbackRate: isPlaying ? activePlaybackSpeed : playbackSpeed,
     })
 }
 
@@ -1267,6 +1314,7 @@ function startPlayback() {
         void requestWakeLock()
         updateMediaSessionMetadata()
         updateMediaSessionPlaybackState('playing')
+        updateMediaSessionPosition()
     } catch (error) {
         console.error('Error during startPlayback', error)
     }
@@ -1288,6 +1336,7 @@ function pausePlayback() {
         playPauseButton.setAttribute('aria-pressed', 'false')
         void releaseWakeLock()
         updateMediaSessionPlaybackState('paused')
+        updateMediaSessionPosition()
     } catch (error) {
         console.error('Error during pause', error)
     }
@@ -1354,6 +1403,8 @@ function changeSpeed(value) {
 
         if (isPlaying) {
             startPlayback()
+        } else {
+            updateMediaSessionPosition()
         }
     } catch (error) {
         console.error('Error during changeSpeed', error)
@@ -1388,6 +1439,7 @@ function updateTrackProgress() {
             playPauseButton.textContent = '▶️'
             void releaseWakeLock()
             updateMediaSessionPlaybackState('none')
+            updateMediaSessionPosition()
         }
 
         trackProgressSlider.value = (100 * currentTime) / duration
@@ -1491,6 +1543,7 @@ function seekTrack(value, resumePlayback) {
                 startPlayback()
             } else {
                 updateTrackProgress()
+                updateMediaSessionPosition()
             }
         }
     } catch (error) {

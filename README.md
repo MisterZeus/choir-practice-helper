@@ -4,6 +4,8 @@ Helps a choir singer practice their part, by supplying different volume and Left
 
 All audio is copyright Brighton Swing Choir.
 
+On supported browsers and devices, the current song and playback controls also appear in the system media controls, such as a phone's lock screen. Availability and background playback depend on the browser and operating system.
+
 ## How to use this tool for your own choir
 
 Follow these simple steps to create your own version:

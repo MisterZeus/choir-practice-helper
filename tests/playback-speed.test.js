@@ -63,7 +63,9 @@ function createApp(duration = 30, options = {}) {
             AudioContext: class {},
             OfflineAudioContext: options.OfflineAudioContext || class {},
         },
-        navigator: { platform: '', userAgent: '' },
+        navigator: { platform: '', userAgent: '', ...options.navigator },
+        MediaMetadata: options.MediaMetadata,
+        TypeError,
         URLSearchParams,
         URL,
         console,
@@ -101,6 +103,90 @@ test('changing speed while paused applies it when playback starts', () => {
     assert.equal(vm.runInContext('activePlaybackSpeed', app.context), 0.6)
     assert.ok(app.sources.length > 0)
     assert.equal(vm.runInContext('granularEngine.speed', app.context), 0.6)
+})
+
+test('media session follows playback, seeking, speed, and song changes', async () => {
+    const handlers = {}
+    const positions = []
+    const mediaSession = {
+        setActionHandler(action, handler) { handlers[action] = handler },
+        setPositionState(state) { positions.push(state) },
+    }
+    const app = createApp(30, {
+        navigator: { mediaSession },
+        MediaMetadata: class { constructor(data) { Object.assign(this, data) } },
+    })
+    vm.runInContext("songFolder = 'My Song'", app.context)
+    app.context.startPlayback()
+    assert.equal(mediaSession.metadata.title, 'My Song')
+    assert.equal(mediaSession.metadata.artist, 'Brighton Swing Choir')
+    assert.equal(mediaSession.metadata.album, 'Choir Practice Helper')
+    assert.equal(mediaSession.playbackState, 'playing')
+    assert.equal(positions.at(-1).duration, 30)
+
+    app.audio.currentTime = 3.05
+    handlers.pause()
+    assert.equal(mediaSession.playbackState, 'paused')
+    assert.ok(Math.abs(positions.at(-1).position - 3) < 1e-9)
+    app.changeSpeed('0.6')
+    assert.equal(positions.at(-1).playbackRate, 0.6)
+
+    handlers.seekforward({ seekOffset: 4 })
+    assert.ok(Math.abs(positions.at(-1).position - 7) < 1e-9)
+    handlers.seekbackward({})
+    assert.equal(positions.at(-1).position, 0)
+    handlers.seekto({ seekTime: 12 })
+    assert.equal(positions.at(-1).position, 12)
+    await handlers.play()
+    assert.equal(mediaSession.playbackState, 'playing')
+    assert.equal(positions.at(-1).playbackRate, 0.6)
+
+    handlers.seekto({ seekTime: 20 })
+    assert.equal(mediaSession.playbackState, 'playing')
+    assert.ok(Math.abs(positions.at(-1).position - 20) < 1e-9)
+    handlers.seekto({ seekTime: 100 })
+    assert.equal(mediaSession.playbackState, 'none')
+    assert.equal(positions.at(-1).position, 30)
+    app.context.resetUiForNewSong()
+    assert.equal(mediaSession.metadata, null)
+    assert.equal(positions.at(-1), undefined)
+
+    vm.runInContext("songFolder = 'Another Song'; trackBuffers = [{ duration }]; gainNodes = [{}]", app.context)
+    app.context.startPlayback()
+    assert.equal(mediaSession.metadata.title, 'Another Song')
+    handlers.stop()
+    assert.equal(mediaSession.playbackState, 'none')
+    assert.equal(positions.at(-1).position, 0)
+})
+
+test('media session reports when a song finishes naturally', () => {
+    const positions = []
+    const mediaSession = {
+        setActionHandler() {},
+        setPositionState(state) { positions.push(state) },
+    }
+    const app = createApp(30, {
+        navigator: { mediaSession },
+        MediaMetadata: class { constructor(data) { Object.assign(this, data) } },
+    })
+    app.context.startPlayback()
+    app.audio.currentTime = 31
+    app.context.updateTrackProgress()
+    assert.equal(mediaSession.playbackState, 'none')
+    assert.equal(positions.at(-1).position, 30)
+})
+
+test('unsupported media session actions do not prevent other controls from registering', () => {
+    const handlers = {}
+    const mediaSession = {
+        setActionHandler(action, handler) {
+            if (action === 'seekbackward') throw new TypeError('unsupported')
+            handlers[action] = handler
+        },
+    }
+    createApp(30, { navigator: { mediaSession } })
+    assert.equal(typeof handlers.play, 'function')
+    assert.equal(typeof handlers.seekto, 'function')
 })
 
 test('changing speed during playback restarts at the current position and cancels old grains', () => {
