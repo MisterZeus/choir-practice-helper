@@ -252,6 +252,7 @@ test('a short silent primer starts the media element before the song has loaded'
     await app.context.playPause()
     assert.equal(app.elements.get('audioOutput').src, 'blob:primer')
     assert.equal(app.context.blobs[0].size, 44 + 8000)
+    assert.equal(app.elements.get('audioOutput').loop, true)
 })
 test('reports media element playback failures without starting the mixer', async () => {
     const app = createApp(30, { playError: new Error('blocked') })

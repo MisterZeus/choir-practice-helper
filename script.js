@@ -372,6 +372,8 @@ function loadSilentTrack(songDuration) {
     const previousUrl = silentTrackUrl
     silentTrackUrl = URL.createObjectURL(createSilentWavBlob(target))
     silentTrackDuration = target
+    // Loop the primer so it never ends, and drops the media notification, while the song is still loading.
+    audioOutput.loop = !(songDuration > 0)
     audioOutput.src = silentTrackUrl
     if (previousUrl) {
         URL.revokeObjectURL(previousUrl)
