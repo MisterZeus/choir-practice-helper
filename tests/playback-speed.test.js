@@ -77,10 +77,11 @@ function createApp(duration = 30, options = {}) {
     const context = vm.createContext({
         document,
         window: {
-            location: { search: '', href: 'https://example.test/' },
+            location: { search: options.search || '', href: `https://example.test/${options.search || ''}` },
             AudioContext: class {},
             OfflineAudioContext: options.OfflineAudioContext || class {},
         },
+        performance: options.performance || { now: () => 0 },
         navigator: { platform: '', userAgent: '', ...options.navigator },
         MediaMetadata: options.MediaMetadata,
         TypeError,
@@ -415,6 +416,74 @@ test('finishing grain scheduling leaves the last grains playing', () => {
     app.context.startPlayback()
     assert.ok(app.sources.length > 0)
     assert.ok(app.sources.every((source) => source.stops.length === 1 && source.stops[0] > 0))
+})
+
+test('granular profiling is opt-in and reports timings, branches and scheduling delay', () => {
+    let clock = 0
+    const messages = []
+    const testConsole = Object.create(console)
+    testConsole.info = (message, data) => messages.push([message, JSON.parse(data)])
+    const app = createApp(30, {
+        search: '?grainProfile=1',
+        performance: { now: () => clock++ },
+        console: testConsole,
+    })
+    vm.runInContext('trackBuffers = [{ duration }, { duration: 0.01 }, { duration }]; gainNodes = [{}, {}, null]', app.context)
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+    app.sources[0].onended()
+    clock += 100
+    app.audio.currentTime = 11
+    vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+    app.context.stopSourceNodes()
+
+    const reports = messages.filter(([message]) => message === 'Granular profile').map(([, data]) => data)
+    assert.deepEqual(reports.map((report) => report.reason), ['periodic', 'stop'])
+    const report = reports[1]
+    assert.equal(report.speed, 0.6)
+    assert.equal(report.tracks, 3)
+    assert.equal(report.branches.schedulerCalls, 2)
+    assert.equal(report.branches.lateBatches, 1)
+    assert.equal(report.branches.sourcesEnded, 1)
+    assert.ok(report.branches.missingGain > 0)
+    assert.ok(report.branches.pastBufferEnd > 0)
+    assert.ok(report.branches.sourcesStopped > 0)
+    assert.ok(report.maxTimerDelayMs > 0)
+    assert.ok(report.maxActiveSources > 0)
+    assert.ok(report.timings.scheduleAheadLoop.calls >= 2)
+    assert.ok(report.timings.envelopeSetup.totalMs > 0)
+    assert.ok(report.timings.sourceSetup.totalMs > 0)
+    assert.ok(report.timings.sourceStartAndStop.totalMs > 0)
+    assert.ok(report.timings.stop.totalMs > 0)
+
+    const unprofiled = createApp(30, { performance: { now: () => { throw new Error('profiling should be disabled') } } })
+    unprofiled.changeSpeed('0.6')
+    unprofiled.context.startPlayback()
+    unprofiled.context.stopSourceNodes()
+    assert.equal(vm.runInContext('granularEngine.diagnostics', unprofiled.context), null)
+})
+
+test('granular profiling detects sources scheduled late and the end-of-track branch', () => {
+    const reports = []
+    const testConsole = Object.create(console)
+    testConsole.info = (message, data) => reports.push(JSON.parse(data))
+    const app = createApp(0.02, { search: '?grainProfile=1', console: testConsole })
+    const createBufferSource = app.audio.createBufferSource
+    app.audio.createBufferSource = () => {
+        const source = createBufferSource()
+        app.audio.currentTime = 1
+        return source
+    }
+
+    app.changeSpeed('1.4')
+    app.context.startPlayback()
+    app.context.stopSourceNodes()
+
+    const report = reports.at(-1)
+    assert.ok(report.branches.lateSources > 0)
+    assert.ok(report.minSourceLeadMs < 0)
+    assert.ok(report.branches.shortenedGrains > 0)
+    assert.equal(report.branches.endOfTrack, 1)
 })
 
 for (const speed of [0.6, 0.8]) {

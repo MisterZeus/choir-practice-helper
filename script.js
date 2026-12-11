@@ -827,12 +827,22 @@ const GRAIN_SCHEDULE_INTERVAL_MS = 25
 const GRAIN_RECOVERY_LEAD_MS = 10
 const GRAIN_DIAGNOSTIC_INTERVAL_MS = 10000
 const GRAIN_WARNING_INTERVAL_MS = 5000
+const GRAIN_PROFILE_ENABLED = new URLSearchParams(window.location.search).get('grainProfile') === '1'
 
 const GRAIN_ENVELOPE_STEPS = 32
 const GRAIN_ENVELOPE_CURVE = Float32Array.from(
     { length: GRAIN_ENVELOPE_STEPS },
     (_, index) => 0.5 * (1 - Math.cos((2 * Math.PI * index) / (GRAIN_ENVELOPE_STEPS - 1)))
 )
+
+function recordGrainTiming(profile, name, startedAt) {
+    const elapsed = performance.now() - startedAt
+    const timing = profile.timings[name] || { calls: 0, totalMs: 0, maxMs: 0 }
+    timing.calls += 1
+    timing.totalMs += elapsed
+    timing.maxMs = Math.max(timing.maxMs, elapsed)
+    profile.timings[name] = timing
+}
 
 class GranularEngine {
     constructor(audioContext) {
@@ -848,6 +858,7 @@ class GranularEngine {
 
     start(startPlayhead, speed, startContextTime) {
         this.stop()
+        const startedAt = GRAIN_PROFILE_ENABLED ? performance.now() : 0
         this.startPlayhead = startPlayhead
         this.speed = speed
         this.startContextTime = startContextTime
@@ -858,6 +869,19 @@ class GranularEngine {
             maxLateness: 0,
             nextReport: startContextTime + GRAIN_DIAGNOSTIC_INTERVAL_MS / 1000,
             nextWarning: 0,
+            profile: GRAIN_PROFILE_ENABLED ? {
+                timings: {},
+                branches: {
+                    schedulerCalls: 0, lateBatches: 0, warnings: 0, reports: 0, endOfTrack: 0,
+                    grains: 0, missingGain: 0, pastBufferEnd: 0, shortenedGrains: 0,
+                    sourcesStarted: 0, lateSources: 0, sourcesEnded: 0, sourcesStopped: 0,
+                    nonRunningContext: 0,
+                },
+                maxActiveSources: 0,
+                minSourceLeadMs: null,
+                maxTimerDelayMs: 0,
+                nextTimerDue: null,
+            } : null,
         }
         console.debug('Granular playback started', {
             speed, startPlayhead, tracks: trackBuffers.length,
@@ -866,14 +890,26 @@ class GranularEngine {
             intervalMs: GRAIN_SCHEDULE_INTERVAL_MS,
         })
         this.scheduleAheadLoop()
+        if (this.diagnostics.profile) {
+            recordGrainTiming(this.diagnostics.profile, 'start', startedAt)
+        }
     }
 
     stop() {
+        const profile = this.diagnostics && this.diagnostics.profile
+        const startedAt = profile ? performance.now() : 0
         clearTimeout(this.timer)
         this.timer = null
-        this.sources.forEach((source) => source.stop())
+        this.sources.forEach((source) => {
+            source.stop()
+            if (profile) { profile.branches.sourcesStopped += 1 }
+        })
         this.sources.clear()
         if (this.diagnostics) {
+            if (profile) {
+                recordGrainTiming(profile, 'stop', startedAt)
+                this.reportProfile('stop')
+            }
             console.debug('Granular playback stopped', {
                 speed: this.speed,
                 grains: this.diagnostics.grains,
@@ -884,16 +920,44 @@ class GranularEngine {
         }
     }
 
+    reportProfile(reason) {
+        const profile = this.diagnostics.profile
+        console.info('Granular profile', JSON.stringify({
+            reason, speed: this.speed, tracks: trackBuffers.length,
+            audioTime: this.audioContext.currentTime, contextState: this.audioContext.state,
+            visibility: document.visibilityState,
+            sampleRate: this.audioContext.sampleRate,
+            baseLatency: this.audioContext.baseLatency, outputLatency: this.audioContext.outputLatency,
+            activeSources: this.sources.size,
+            timings: profile.timings, branches: profile.branches,
+            maxActiveSources: profile.maxActiveSources,
+            minSourceLeadMs: profile.minSourceLeadMs,
+            maxTimerDelayMs: profile.maxTimerDelayMs,
+        }))
+    }
+
     scheduleAheadLoop = () => {
+        const diagnostics = this.diagnostics
+        const profile = diagnostics.profile
+        const startedAt = profile ? performance.now() : 0
+        if (profile) {
+            profile.branches.schedulerCalls += 1
+            if (this.audioContext.state !== 'running') { profile.branches.nonRunningContext += 1 }
+            if (profile.nextTimerDue !== null) {
+                profile.maxTimerDelayMs = Math.max(profile.maxTimerDelayMs, startedAt - profile.nextTimerDue)
+                profile.nextTimerDue = null
+            }
+        }
         const duration = getTrackDuration()
         const now = this.audioContext.currentTime
-        const diagnostics = this.diagnostics
 
         if (this.nextGrainTime < now) {
+            if (profile) { profile.branches.lateBatches += 1 }
             const lateness = now - this.nextGrainTime
             diagnostics.lateBatches += 1
             diagnostics.maxLateness = Math.max(diagnostics.maxLateness, lateness)
             if (now >= diagnostics.nextWarning) {
+                if (profile) { profile.branches.warnings += 1 }
                 console.warn('Granular scheduler fell behind; skipping stale grains', {
                     speed: this.speed,
                     latenessSeconds: lateness,
@@ -907,6 +971,10 @@ class GranularEngine {
         }
 
         if (now >= diagnostics.nextReport) {
+            if (profile) {
+                profile.branches.reports += 1
+                this.reportProfile('periodic')
+            }
             console.debug('Granular scheduler status', {
                 speed: this.speed,
                 grains: diagnostics.grains,
@@ -922,6 +990,10 @@ class GranularEngine {
             const bufferPosition = this.startPlayhead + (this.nextGrainTime - this.startContextTime) * this.speed
 
             if (duration > 0 && bufferPosition >= duration) {
+                if (profile) {
+                    profile.branches.endOfTrack += 1
+                    recordGrainTiming(profile, 'scheduleAheadLoop', startedAt)
+                }
                 this.timer = null
                 return
             }
@@ -931,33 +1003,70 @@ class GranularEngine {
             this.nextGrainTime += GRAIN_PERIOD_MS / 1000 * (1 + (Math.random() - 0.5) * GRAIN_PERIOD_JITTER_RATIO)
         }
 
+        if (profile) {
+            recordGrainTiming(profile, 'scheduleAheadLoop', startedAt)
+            profile.nextTimerDue = performance.now() + GRAIN_SCHEDULE_INTERVAL_MS
+        }
         this.timer = setTimeout(this.scheduleAheadLoop, GRAIN_SCHEDULE_INTERVAL_MS)
     }
 
     scheduleGrain(time, bufferPosition) {
+        const profile = this.diagnostics.profile
+        const startedAt = profile ? performance.now() : 0
+        if (profile) { profile.branches.grains += 1 }
         const grainTime = time + Math.random() * (GRAIN_JITTER_MS / 1000)
         const jitteredPosition = Math.max(0, bufferPosition + (Math.random() - 0.5) * (GRAIN_POSITION_JITTER_MS / 1000))
 
         trackBuffers.forEach((buffer, index) => {
             const gainNode = gainNodes[index]
             if (!gainNode || jitteredPosition >= buffer.duration) {
+                if (profile) {
+                    if (!gainNode) { profile.branches.missingGain += 1 }
+                    else { profile.branches.pastBufferEnd += 1 }
+                }
                 return
             }
 
             const grainDuration = Math.min(GRAIN_DURATION_MS / 1000, buffer.duration - jitteredPosition)
+            if (profile && grainDuration < GRAIN_DURATION_MS / 1000) { profile.branches.shortenedGrains += 1 }
 
+            const envelopeStartedAt = profile ? performance.now() : 0
             const envelope = this.audioContext.createGain()
             envelope.connect(gainNode)
             envelope.gain.setValueCurveAtTime(GRAIN_ENVELOPE_CURVE, grainTime, grainDuration)
+            if (profile) { recordGrainTiming(profile, 'envelopeSetup', envelopeStartedAt) }
 
+            const sourceStartedAt = profile ? performance.now() : 0
             const source = this.audioContext.createBufferSource()
             source.buffer = buffer
             source.connect(envelope)
             this.sources.add(source)
-            source.onended = () => this.sources.delete(source)
+            source.onended = () => {
+                if (profile) {
+                    const endedAt = performance.now()
+                    profile.branches.sourcesEnded += 1
+                    this.sources.delete(source)
+                    recordGrainTiming(profile, 'sourceEnded', endedAt)
+                } else {
+                    this.sources.delete(source)
+                }
+            }
+            if (profile) { recordGrainTiming(profile, 'sourceSetup', sourceStartedAt) }
+            if (profile) {
+                const leadMs = (grainTime - this.audioContext.currentTime) * 1000
+                profile.minSourceLeadMs = profile.minSourceLeadMs === null ? leadMs : Math.min(profile.minSourceLeadMs, leadMs)
+                if (leadMs < 0) { profile.branches.lateSources += 1 }
+                profile.maxActiveSources = Math.max(profile.maxActiveSources, this.sources.size)
+            }
+            const schedulingStartedAt = profile ? performance.now() : 0
             source.start(grainTime, jitteredPosition, grainDuration)
             source.stop(grainTime + grainDuration + 0.01)
+            if (profile) {
+                profile.branches.sourcesStarted += 1
+                recordGrainTiming(profile, 'sourceStartAndStop', schedulingStartedAt)
+            }
         })
+        if (profile) { recordGrainTiming(profile, 'scheduleGrain', startedAt) }
     }
 }
 
