@@ -8,8 +8,6 @@
             content="default-src 'self'; script-src 'self' 'sha384-2UjvVpptg4JlEVgJI2PdscrjOjPcil/4F1ZvIMJ81CShQnEDSlPI+l4PfogvTLYi'; style-src 'self'; img-src 'self' data: https://greeky.goatcounter.com; connect-src 'self' https://greeky.goatcounter.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
         <title>Choir Practice Helper</title>
         <link rel="stylesheet" href="style.css">
-        <script defer src="silent-test-song.js"></script>
-        <script defer src="test-song.js"></script>
         <script defer src="script.js"></script>
         <script data-goatcounter="https://greeky.goatcounter.com/count" async
             src="https://gc.zgo.at/count.js"
@@ -42,31 +40,6 @@
                     <!-- Options will be populated by JavaScript -->
                 </select>
             </div>
-            <section id="testSongControls" hidden>
-                <h2>Experimental playback test</h2>
-                <p>Uses the Accentuate recordings to test different playback routes.</p>
-                <label for="testSongRoute">Playback route:</label>
-                <select id="testSongRoute">
-                    <option value="plain">Plain audio element (soprano)</option>
-                    <option value="mixed">Audio elements through Web Audio (all voices)</option>
-                    <option value="silent">Silent audio element with synchronized Web Audio</option>
-                </select>
-                <p id="testSongStatus" aria-live="polite"></p>
-                <button type="button" id="testSongPlay">Play</button>
-                <button type="button" id="testSongStop" disabled>Stop</button>
-                <div>
-                    <label for="testSongProgress">Track progress:</label>
-                    <input id="testSongProgress" type="range" min="0" max="100" value="0">
-                    <span id="testSongTime">0:00 / 0:00</span>
-                </div>
-                <div id="testSongVolumes" hidden>
-                    <label>Soprano <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Test soprano volume"></label>
-                    <label>Alto <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Test alto volume"></label>
-                    <label>Tenor <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Test tenor volume"></label>
-                    <label>Bass <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Test bass volume"></label>
-                </div>
-                <div id="testSongMedia" hidden></div>
-            </section>
             <section id="normalSongControls">
             <p id="safariWarning"></p>
             <p id="audioStatus" aria-live="polite"></p>

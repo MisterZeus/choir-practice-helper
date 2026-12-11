@@ -6,9 +6,7 @@ All audio is copyright Brighton Swing Choir.
 
 On supported browsers and devices, the current song and playback controls also appear in the system media controls, such as a phone's lock screen. Availability and background playback depend on the browser and operating system.
 
-Mixing stays in Web Audio, so all voices start together with sample accuracy. Alongside it the app plays a silent audio track as long as the song, kept in step with the playhead, seeks and playback speed. Mobile browsers treat that track as real media, which shows the system controls and keeps playing with the screen locked. Playback at speeds other than 1x also depends on background timers, which some browsers may throttle.
-
-For phone testing, **ZZ Test Song** uses the Accentuate recordings without changing playback for other songs. Its plain route plays the soprano file directly; its mixed route plays all four files through Web Audio. The silent route decodes all four files before scheduling them together in Web Audio, while a silent audio element supplies the media session. Try locking the phone with each route separately: background playback and lock-screen controls depend on the browser and device. The audio-element mix may not keep the voices perfectly synchronized.
+Mixing stays in Web Audio, so all voices start together with sample accuracy. Alongside it the app plays a near-silent audio track (an inaudible 30 Hz tone; Firefox on Android ignores pure digital silence and shows no media player) as long as the song, kept in step with the playhead, seeks and playback speed. Mobile browsers treat that track as real media, which shows the system controls and keeps playing with the screen locked. Playback at speeds other than 1x also depends on background timers, which some browsers may throttle.
 
 ## How to use this tool for your own choir
 
