@@ -65,6 +65,7 @@ function createApp(duration = 30, options = {}) {
         createBufferSource() {
             const source = {
                 stops: [],
+                playbackRate: { value: 1 },
                 connect() {},
                 disconnect() {},
                 start(...args) { this.startArgs = args },
@@ -252,13 +253,20 @@ test('the silent track matches the song length, follows seeks and speed, and is 
     app.changeSpeed('0.6')
     assert.equal(output.playbackRate, 0.6)
 
+    app.audio.currentTime = 10.05
     output.currentTime = 1
     output.listeners.timeupdate()
-    assert.ok(Math.abs(output.currentTime - vm.runInContext('playhead', app.context)) < 1e-9)
+    assert.ok(Math.abs(output.currentTime - 18) < 1e-9)
+    assert.ok(Math.abs(output.currentTime - vm.runInContext('getCurrentPlayhead()', app.context)) < 1e-9)
     const aligned = output.currentTime
     output.currentTime = aligned + 0.1
     output.listeners.timeupdate()
     assert.equal(output.currentTime, aligned + 0.1)
+
+    app.audio.currentTime = 100
+    output.currentTime = 0
+    output.listeners.timeupdate()
+    assert.equal(output.currentTime, 30)
 
     app.context.resetUiForNewSong()
     assert.deepEqual(Array.from(app.context.revoked), ['blob:1'])
@@ -408,6 +416,29 @@ test('changing speed during playback restarts at the current position and cancel
     assert.ok(newGrains.every((source) => source.stops.length === 2 && source.stops[1] === undefined))
     assert.ok(Math.abs(app.sources.at(-1).startArgs[1] - 3.2) < 1e-9)
     assert.equal(vm.runInContext('activePlaybackSpeed', app.context), 1)
+})
+
+test('direct-rate diagnostic plays each track at the requested speed and preserves the playhead', () => {
+    const app = createApp(30, { search: '?speedDiagnostic=rate' })
+    vm.runInContext('trackBuffers = [{ duration }, { duration }]; gainNodes = [{}, {}]', app.context)
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+
+    assert.equal(app.sources.length, 2)
+    assert.ok(app.sources.every((source) => source.playbackRate.value === 0.6))
+    assert.ok(app.sources.every((source) => source.startArgs[0] === 0.05 && source.startArgs[1] === 0))
+    assert.equal(vm.runInContext('granularEngine', app.context), null)
+
+    app.audio.currentTime = 2.05
+    app.changeSpeed('1.4')
+    assert.equal(app.sources.length, 4)
+    assert.ok(app.sources.slice(0, 2).every((source) => source.stops.length === 1))
+    assert.ok(app.sources.slice(2).every((source) => source.playbackRate.value === 1.4))
+    assert.ok(app.sources.slice(2).every((source) => Math.abs(source.startArgs[1] - 1.2) < 1e-9))
+    assert.equal(vm.runInContext('granularEngine', app.context), null)
+
+    app.context.stop()
+    assert.ok(app.sources.slice(2).every((source) => source.stops.length === 1))
 })
 
 test('finishing grain scheduling leaves the last grains playing', () => {

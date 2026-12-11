@@ -8,3 +8,4 @@
 *.alac
 !*.opus
 !*.aac
+console-export-*.log

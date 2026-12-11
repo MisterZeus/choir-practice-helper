@@ -85,6 +85,8 @@ Copy the `Granular profile` JSON messages and any `Granular scheduler fell behin
 
 Profiling itself adds overhead; compare with profiling disabled. Main-thread timings do not measure audio rendering on the browser's audio thread, and a clean scheduler profile alone cannot rule out rendering or device issues. Console output can contain song or browser details; review it before sharing.
 
+For an A/B comparison, play the same passage at the same non-1.0x speed first with the normal URL, then reload with `speedDiagnostic=rate` added (for example, `?s=All+I+Want+For+Xmas&speedDiagnostic=rate`). The diagnostic uses one source per voice instead of granular synthesis and **changes pitch as well as speed**; it is not a pitch-preserving replacement. No granular profile is produced in this mode. Remove `speedDiagnostic=rate` and reload to restore normal playback. A difference between the two modes implicates the granular path but does not by itself distinguish synthesis artifacts from audio-rendering load.
+
 ### Local findings (2026-12-11)
 
 In headless Edge 158 on Windows, **All I Want For Xmas** loaded five voice tracks and the near-silent media track. With profiling enabled and the page visible, approximately 12.5 seconds were tested at 1.0x, 0.6x, 0.8x, 1.4x and 2.0x; 0.6x was repeated twice and 0.8x once in a fresh browser session. The media element was playing and the audio context remained running. The 1.0x baseline bypassed the granular engine.
@@ -92,3 +94,11 @@ In headless Edge 158 on Windows, **All I Want For Xmas** loaded five voice track
 One 0.6x run recorded a 380 ms `envelopeSetup` maximum and four late sources (minimum lead -132 ms), without a scheduler-late warning. The two repeated 0.6x runs had no late sources and maxima of 2.1 ms and 1.6 ms for envelope setup. Other granular runs also had no late sources. Across the non-spike runs, envelope setup accounted for roughly 181–193 ms total per run, versus 71–79 ms for source setup. These are elapsed main-thread measurements and can include interruptions; the isolated spike does not establish which Web Audio operation caused it.
 
 This was a short desktop, headless test, not an audible or phone test. Phone profiles, especially when stuttering occurs or the screen is locked, are still needed to determine whether scheduling delays, node setup, audio rendering, or something else is responsible.
+
+### Android Firefox findings (2026-12-11)
+
+A remote USB console capture of five-track playback recorded approximately 48 seconds at 0.6x and 16 seconds at 2.0x. Both runs reported a running audio context and visible page, no late scheduler batches or late sources, and at least 51 ms of source lead. Maximum timer delays were 16 ms and 13 ms respectively; maximum scheduler-call times were 10 ms and 5 ms. The 0.6x run scheduled 8,065 sources, peaking at 75 active/scheduled sources.
+
+The listener reported stuttering during both steady-speed runs. These measurements do not show main-thread scheduling falling behind, but they do not measure audio-thread rendering or the sound produced by the granular algorithm. Rapid speed changes in the capture restarted playback several times; those transitions should be assessed separately from steady-speed playback. The capture does not establish locked-screen behavior.
+
+With profiling disabled, a subsequent capture recorded about 22 seconds at 1.0x followed by 44 seconds at 0.6x, with zero late scheduler batches at 0.6x. The listener reported clean playback at 1.0x and continued stuttering at 0.6x. The speeds played different portions of the song. This makes profiling overhead alone an unlikely explanation, but the capture cannot distinguish audio-rendering load from artifacts in the granular algorithm.
