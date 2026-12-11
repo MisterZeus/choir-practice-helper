@@ -6,6 +6,8 @@ All audio is copyright Brighton Swing Choir.
 
 On supported browsers and devices, the current song and playback controls also appear in the system media controls, such as a phone's lock screen. Availability and background playback depend on the browser and operating system.
 
+The app routes the mixed audio through an audio element where media streams are supported, which may improve background playback. It falls back to direct Web Audio output otherwise. Playback at speeds other than 1x also depends on background timers, which some browsers may throttle.
+
 ## How to use this tool for your own choir
 
 Follow these simple steps to create your own version:
