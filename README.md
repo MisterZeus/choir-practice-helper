@@ -8,6 +8,8 @@ On supported browsers and devices, the current song and playback controls also a
 
 Mixing stays in Web Audio, so all voices start together with sample accuracy. Alongside it the app plays a near-silent audio track (an inaudible 30 Hz tone; Firefox on Android ignores pure digital silence and shows no media player) as long as the song, kept in step with the playhead, seeks and playback speed. Mobile browsers treat that track as real media, which shows the system controls and keeps playing with the screen locked. Playback at speeds other than 1x also depends on background timers, which some browsers may throttle.
 
+For speed-related audio problems, the browser console includes granular playback start, periodic status and stop diagnostics (debug level), and warnings when scheduling falls behind. A delayed scheduler skips stale grains to resynchronize, but severe timer throttling can still cause audible gaps.
+
 ## How to use this tool for your own choir
 
 Follow these simple steps to create your own version:

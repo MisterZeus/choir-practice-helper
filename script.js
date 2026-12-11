@@ -128,7 +128,7 @@ function resetUiForNewSong() {
 
     if (speedContainer) { speedContainer.hidden = true }
     if (speedControl) { speedControl.value = 1 }
-    if (speedLabel) { speedLabel.textContent = '1x' }
+    if (speedLabel) { speedLabel.textContent = '1.0x' }
     playbackSpeed = 1
     activePlaybackSpeed = 1
 
@@ -817,13 +817,16 @@ let wakeLock = null
 // A *fixed* grain period always beats with sustained vocal harmonics (audible as warbling), no matter how short it is,
 // so on top of a high overlap ratio and a smooth Hann window, we randomize both the grain period and the read
 // position per grain to remove the single beat frequency entirely rather than just shifting it.
-const GRAIN_DURATION = 0.12
-const GRAIN_PERIOD = 0.03
+const GRAIN_DURATION_MS = 120
+const GRAIN_PERIOD_MS = 30
 const GRAIN_PERIOD_JITTER_RATIO = 0.6
-const GRAIN_POSITION_JITTER = 0.008
-const GRAIN_JITTER = 0.006
-const GRAIN_SCHEDULE_LOOKAHEAD = 0.1
-const GRAIN_SCHEDULE_INTERVAL = 25
+const GRAIN_POSITION_JITTER_MS = 8
+const GRAIN_JITTER_MS = 6
+const GRAIN_SCHEDULE_LOOKAHEAD_MS = 250
+const GRAIN_SCHEDULE_INTERVAL_MS = 25
+const GRAIN_RECOVERY_LEAD_MS = 10
+const GRAIN_DIAGNOSTIC_INTERVAL_MS = 10000
+const GRAIN_WARNING_INTERVAL_MS = 5000
 
 const GRAIN_ENVELOPE_STEPS = 32
 const GRAIN_ENVELOPE_CURVE = Float32Array.from(
@@ -840,6 +843,7 @@ class GranularEngine {
         this.startContextTime = 0
         this.speed = 1
         this.sources = new Set()
+        this.diagnostics = null
     }
 
     start(startPlayhead, speed, startContextTime) {
@@ -848,6 +852,19 @@ class GranularEngine {
         this.speed = speed
         this.startContextTime = startContextTime
         this.nextGrainTime = startContextTime
+        this.diagnostics = {
+            grains: 0,
+            lateBatches: 0,
+            maxLateness: 0,
+            nextReport: startContextTime + GRAIN_DIAGNOSTIC_INTERVAL_MS / 1000,
+            nextWarning: 0,
+        }
+        console.debug('Granular playback started', {
+            speed, startPlayhead, tracks: trackBuffers.length,
+            sampleRate: this.audioContext.sampleRate,
+            lookaheadSeconds: GRAIN_SCHEDULE_LOOKAHEAD_MS / 1000,
+            intervalMs: GRAIN_SCHEDULE_INTERVAL_MS,
+        })
         this.scheduleAheadLoop()
     }
 
@@ -856,12 +873,52 @@ class GranularEngine {
         this.timer = null
         this.sources.forEach((source) => source.stop())
         this.sources.clear()
+        if (this.diagnostics) {
+            console.debug('Granular playback stopped', {
+                speed: this.speed,
+                grains: this.diagnostics.grains,
+                lateBatches: this.diagnostics.lateBatches,
+                maxLatenessSeconds: this.diagnostics.maxLateness,
+            })
+            this.diagnostics = null
+        }
     }
 
     scheduleAheadLoop = () => {
         const duration = getTrackDuration()
+        const now = this.audioContext.currentTime
+        const diagnostics = this.diagnostics
 
-        while (this.nextGrainTime < this.audioContext.currentTime + GRAIN_SCHEDULE_LOOKAHEAD) {
+        if (this.nextGrainTime < now) {
+            const lateness = now - this.nextGrainTime
+            diagnostics.lateBatches += 1
+            diagnostics.maxLateness = Math.max(diagnostics.maxLateness, lateness)
+            if (now >= diagnostics.nextWarning) {
+                console.warn('Granular scheduler fell behind; skipping stale grains', {
+                    speed: this.speed,
+                    latenessSeconds: lateness,
+                    lateBatches: diagnostics.lateBatches,
+                    activeSources: this.sources.size,
+                    contextState: this.audioContext.state,
+                })
+                diagnostics.nextWarning = now + GRAIN_WARNING_INTERVAL_MS / 1000
+            }
+            this.nextGrainTime = now + GRAIN_RECOVERY_LEAD_MS / 1000
+        }
+
+        if (now >= diagnostics.nextReport) {
+            console.debug('Granular scheduler status', {
+                speed: this.speed,
+                grains: diagnostics.grains,
+                lateBatches: diagnostics.lateBatches,
+                maxLatenessSeconds: diagnostics.maxLateness,
+                activeSources: this.sources.size,
+                contextState: this.audioContext.state,
+            })
+            diagnostics.nextReport = now + GRAIN_DIAGNOSTIC_INTERVAL_MS / 1000
+        }
+
+        while (this.nextGrainTime < now + GRAIN_SCHEDULE_LOOKAHEAD_MS / 1000) {
             const bufferPosition = this.startPlayhead + (this.nextGrainTime - this.startContextTime) * this.speed
 
             if (duration > 0 && bufferPosition >= duration) {
@@ -870,15 +927,16 @@ class GranularEngine {
             }
 
             this.scheduleGrain(this.nextGrainTime, bufferPosition)
-            this.nextGrainTime += GRAIN_PERIOD * (1 + (Math.random() - 0.5) * GRAIN_PERIOD_JITTER_RATIO)
+            diagnostics.grains += 1
+            this.nextGrainTime += GRAIN_PERIOD_MS / 1000 * (1 + (Math.random() - 0.5) * GRAIN_PERIOD_JITTER_RATIO)
         }
 
-        this.timer = setTimeout(this.scheduleAheadLoop, GRAIN_SCHEDULE_INTERVAL)
+        this.timer = setTimeout(this.scheduleAheadLoop, GRAIN_SCHEDULE_INTERVAL_MS)
     }
 
     scheduleGrain(time, bufferPosition) {
-        const grainTime = time + Math.random() * GRAIN_JITTER
-        const jitteredPosition = Math.max(0, bufferPosition + (Math.random() - 0.5) * GRAIN_POSITION_JITTER)
+        const grainTime = time + Math.random() * (GRAIN_JITTER_MS / 1000)
+        const jitteredPosition = Math.max(0, bufferPosition + (Math.random() - 0.5) * (GRAIN_POSITION_JITTER_MS / 1000))
 
         trackBuffers.forEach((buffer, index) => {
             const gainNode = gainNodes[index]
@@ -886,7 +944,7 @@ class GranularEngine {
                 return
             }
 
-            const grainDuration = Math.min(GRAIN_DURATION, buffer.duration - jitteredPosition)
+            const grainDuration = Math.min(GRAIN_DURATION_MS / 1000, buffer.duration - jitteredPosition)
 
             const envelope = this.audioContext.createGain()
             envelope.connect(gainNode)
@@ -1579,7 +1637,7 @@ function changeSpeed(value) {
 
         playbackSpeed = speed
         if (speedLabel) {
-            speedLabel.textContent = `${speed}x`
+            speedLabel.textContent = `${speed.toFixed(1)}x`
         }
 
         if (isPlaying) {
