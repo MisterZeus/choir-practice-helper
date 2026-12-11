@@ -31,6 +31,35 @@ window.testSong = (() => {
         return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
     }
 
+    function updateSessionPosition(clear = false) {
+        if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') {
+            return
+        }
+
+        const track = tracks[0]
+        if (!clear && (!active || !track)) {
+            return
+        }
+        if (!clear && (!Number.isFinite(track.duration) || track.duration <= 0
+            || !Number.isFinite(track.currentTime) || !Number.isFinite(track.playbackRate) || track.playbackRate === 0)) {
+            clear = true
+        }
+
+        try {
+            if (clear) {
+                navigator.mediaSession.setPositionState()
+            } else {
+                navigator.mediaSession.setPositionState({
+                    duration: track.duration,
+                    position: Math.max(0, Math.min(track.duration, track.currentTime)),
+                    playbackRate: track.playbackRate,
+                })
+            }
+        } catch (error) {
+            console.warn('Unable to update test Media Session position', error)
+        }
+    }
+
     function updateProgress() {
         const duration = tracks[0]?.duration
         const current = playing ? tracks[0].currentTime : position
@@ -41,6 +70,7 @@ window.testSong = (() => {
             progress.value = 0
             timeLabel.textContent = '0:00 / 0:00'
         }
+        updateSessionPosition()
     }
 
     function pause() {
@@ -100,12 +130,19 @@ window.testSong = (() => {
 
     function createTracks() {
         position = 0
+        updateSessionPosition(true)
         const selectedFiles = route.value === 'plain' ? files.slice(0, 1) : files
         tracks = selectedFiles.map((file) => {
             const track = document.createElement('audio')
             track.preload = 'metadata'
             track.playsInline = true
-            track.addEventListener('loadedmetadata', updateProgress)
+            const updatePrimaryProgress = () => {
+                if (track === tracks[0]) updateProgress()
+            }
+            track.addEventListener('loadedmetadata', updatePrimaryProgress)
+            track.addEventListener('durationchange', updatePrimaryProgress)
+            track.addEventListener('seeked', updatePrimaryProgress)
+            track.addEventListener('ratechange', updatePrimaryProgress)
             track.addEventListener('timeupdate', () => {
                 if (track === tracks[0]) updateProgress()
             })
@@ -187,6 +224,7 @@ window.testSong = (() => {
                 }
                 navigator.mediaSession.playbackState = 'playing'
             }
+            updateProgress()
         } catch (error) {
             if (!active || currentRequest !== requestId) return
             console.error('Unable to start test audio', error)
@@ -248,6 +286,7 @@ window.testSong = (() => {
             if (!active) return
             active = false
             disposeTracks()
+            updateSessionPosition(true)
             controls.hidden = true
         },
     }
