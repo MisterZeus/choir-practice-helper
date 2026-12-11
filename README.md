@@ -69,3 +69,26 @@ If you need help converting audio files to the right format, the `songs` folder 
 
 - `ConvertToAAC.bat` – converts audio to AAC format
 - `ConvertToOpusMono.bat` – converts audio to Opus format
+
+## Investigating speed-related stuttering
+
+Phone stuttering at speeds other than 1.0x is still being investigated. The granular engine schedules short overlapping grains on the main thread; a late scheduler can cause gaps, but the cause of the reported stuttering has not yet been established.
+
+To collect a profile, add `grainProfile=1` to the page URL (for example, `?s=Accentuate&grainProfile=1`) and reload. Connect the phone to browser developer tools and enable **Info** and **Debug** console messages. Play the same song at an affected speed for at least 10 seconds, then stop or pause to capture the final report. Repeat with the screen visible and locked/backgrounded, noting the device, browser, song, speed, track count, and when stuttering occurs. Compare with playback at 1.0x; that path bypasses the granular engine and does not produce a granular profile. Remove the parameter and reload to turn profiling off.
+
+Copy the `Granular profile` JSON messages and any `Granular scheduler fell behind` warnings. Reports are cumulative per playback run, printed every 10 seconds of audio-context time and on stop; browser throttling may delay periodic reports. The profile includes:
+
+- `timings`: call counts, total and maximum main-thread milliseconds for the scheduler, grain scheduling, envelope setup, source setup, source start/stop, ended callbacks, and engine start/stop. Timings are inclusive and overlap; do not add them together.
+- `branches`: scheduler, late-batch, warning, end-of-track, skipped/shortened grain, source lifecycle and non-running-context counts.
+- `maxTimerDelayMs`: maximum wall-clock delay beyond the requested timer interval; `minSourceLeadMs` and `lateSources` show whether sources were scheduled after their intended audio time. `maxActiveSources` shows peak scheduled/active source count.
+- Audio context state, sample rate, available latency values, and page visibility at reporting time.
+
+Profiling itself adds overhead; compare with profiling disabled. Main-thread timings do not measure audio rendering on the browser's audio thread, and a clean scheduler profile alone cannot rule out rendering or device issues. Console output can contain song or browser details; review it before sharing.
+
+### Local findings (2026-12-11)
+
+In headless Edge 158 on Windows, **All I Want For Xmas** loaded five voice tracks and the near-silent media track. With profiling enabled and the page visible, approximately 12.5 seconds were tested at 1.0x, 0.6x, 0.8x, 1.4x and 2.0x; 0.6x was repeated twice and 0.8x once in a fresh browser session. The media element was playing and the audio context remained running. The 1.0x baseline bypassed the granular engine.
+
+One 0.6x run recorded a 380 ms `envelopeSetup` maximum and four late sources (minimum lead -132 ms), without a scheduler-late warning. The two repeated 0.6x runs had no late sources and maxima of 2.1 ms and 1.6 ms for envelope setup. Other granular runs also had no late sources. Across the non-spike runs, envelope setup accounted for roughly 181–193 ms total per run, versus 71–79 ms for source setup. These are elapsed main-thread measurements and can include interruptions; the isolated spike does not establish which Web Audio operation caused it.
+
+This was a short desktop, headless test, not an audible or phone test. Phone profiles, especially when stuttering occurs or the screen is locked, are still needed to determine whether scheduling delays, node setup, audio rendering, or something else is responsible.
