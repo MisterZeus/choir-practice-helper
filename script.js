@@ -4,10 +4,7 @@ const fastForwardButton = document.getElementById('fastForward')
 const playPauseButton = document.getElementById('playPause')
 const stopButton = document.getElementById('stop')
 const audioStatus = document.getElementById('audioStatus')
-// Temporary diagnostics for phone testing: ?dbg=nowake,nopos,nosync,nohandlers,latehandlers (or all; latehandlers registers the handlers on Play instead of page load) switches features off to find what hides the media player.
-const debugFlags = new Set(new URLSearchParams(window.location.search).get('dbg')?.split(',') ?? [])
-const isDebugFlagSet = (flag) => debugFlags.has(flag) || debugFlags.has('all')
-// Created in script, like the ZZ Test Song's media element (which shows the Android media player), rather than written in the HTML.
+// Created in script rather than written in the HTML.
 const audioOutput = document.createElement('audio')
 audioOutput.id = 'audioOutput'
 audioOutput.preload = 'auto'
@@ -24,7 +21,6 @@ const speedLabel = document.getElementById('speedLabel')
 const trackVolumes = document.getElementById('trackVolumes')
 const panPresets = document.getElementById('panPresets')
 const songSelect = document.getElementById('songSelect')
-const normalSongControls = document.getElementById('normalSongControls')
 const fullMonoButton = document.getElementById('presetFullMono')
 const fullStereoButton = document.getElementById('presetChoirStereo')
 const leaderStereoButton = document.getElementById('presetLeaderStereo')
@@ -42,8 +38,6 @@ let panningSliders = []
 const voiceNamesByOrder = ['soprano', 'alto', 'tenor', 'bass', 'top', 'middle', 'bottom', 'voice']
 const voiceLabels = { soprano: 'S', alto: 'A', tenor: 'T', bass: 'B', voice: 'V', top: 'Top', middle: 'Mid', bottom: 'Bot' }
 const SEEK_SKIP_SECONDS = 5
-const TEST_SONG = 'ZZ Test Song'
-const TEST_SOURCE_SONG = 'Accentuate'
 
 function restoreStateFromUrl() {
     const params = new URLSearchParams(window.location.search)
@@ -413,9 +407,6 @@ function clearSilentTrack() {
 }
 
 function syncSilentTrack() {
-    if (isDebugFlagSet('nosync')) {
-        return
-    }
     const songDuration = getTrackDuration()
     if (!silentTrackUrl || !(songDuration > 0) || silentTrackDuration !== songDuration) {
         return
@@ -531,10 +522,6 @@ async function populateSongSelect() {
             return
         }
 
-        if (getSongFilesFromAudioPaths(audioPaths, TEST_SOURCE_SONG).length === 4 && !songFolders.includes(TEST_SONG)) {
-            songFolders.push(TEST_SONG)
-        }
-
         songFolders.forEach((folderName) => {
             const option = document.createElement('option')
             option.value = folderName
@@ -549,17 +536,9 @@ async function populateSongSelect() {
         songFolder = selectedValue
         songSelect.value = selectedValue
         updateUrlFromState()
-        if (songFolder === TEST_SONG) {
-            normalSongControls.hidden = true
-            window.testSong.activate(
-                getSongFilesFromAudioPaths(audioPaths, TEST_SOURCE_SONG),
-                () => preloadSongAudioBuffers(TEST_SOURCE_SONG)
-            )
-        } else {
-            void preloadSongAudioBuffers(songFolder)
-            // Load the tracks now, so the first tap can start the real-length silent media track straight away.
-            void setupAudio()
-        }
+        void preloadSongAudioBuffers(songFolder)
+        // Load the tracks now, so the first tap can start the real-length silent media track straight away.
+        void setupAudio()
     } catch (error) {
         console.error('Error populating song select', error)
         const fallbackOption = document.createElement('option')
@@ -578,26 +557,10 @@ if (songSelect) {
             return
         }
 
-        const wasTestSong = songFolder === TEST_SONG
-        if (wasTestSong) {
-            window.testSong.deactivate()
-        }
         songFolder = selectedSong
         updateUrlFromState()
         resetUiForNewSong()
 
-        normalSongControls.hidden = selectedSong === TEST_SONG
-        if (selectedSong === TEST_SONG) {
-            const generation = songLoadGeneration
-            const files = await refreshSongFiles(TEST_SOURCE_SONG)
-            if (generation === songLoadGeneration && songFolder === TEST_SONG) {
-                window.testSong.activate(files, () => preloadSongAudioBuffers(TEST_SOURCE_SONG))
-            }
-            return
-        }
-        if (wasTestSong) {
-            setupMediaSession()
-        }
         void preloadSongAudioBuffers(songFolder)
         await setupAudio()
     })
@@ -811,9 +774,7 @@ if (is_iOS_Safari) {
     audioFileExtension = ".aac"
 }
 
-if (songFolder !== TEST_SONG) {
-    void preloadSongAudioBuffers(songFolder)
-}
+void preloadSongAudioBuffers(songFolder)
 
 let songFiles = []
 
@@ -1089,9 +1050,6 @@ async function playPause() {
         return
     }
 
-    if (debugFlags.has('latehandlers')) {
-        setupMediaSession()
-    }
     const loadGeneration = songLoadGeneration
     const requestId = ++playbackRequestId
     const isCurrentRequest = () => requestId === playbackRequestId && loadGeneration === songLoadGeneration
@@ -1218,9 +1176,6 @@ function stop() {
 }
 
 async function requestWakeLock() {
-    if (isDebugFlagSet('nowake')) {
-        return
-    }
     try {
         if (!('wakeLock' in navigator)) {
             console.log('Wake Lock: API not supported in this browser.')
@@ -1313,9 +1268,6 @@ function updateMediaSessionMetadata() {
 }
 
 function updateMediaSessionPosition() {
-    if (isDebugFlagSet('nopos')) {
-        return
-    }
     if (!('mediaSession' in navigator) || !('setPositionState' in navigator.mediaSession)) {
         return
     }
@@ -1344,9 +1296,7 @@ function updateMediaSessionPlaybackState(state) {
     console.log('Media Session: playback state set to', state)
 }
 
-if (!isDebugFlagSet('nohandlers') && !debugFlags.has('latehandlers')) {
-    setupMediaSession()
-}
+setupMediaSession()
 
 async function setupAudio() {
     const requestedSong = normalizeSongFolder(songFolder)
