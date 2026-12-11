@@ -817,8 +817,8 @@ let wakeLock = null
 // A *fixed* grain period always beats with sustained vocal harmonics (audible as warbling), no matter how short it is,
 // so on top of a high overlap ratio and a smooth Hann window, we randomize both the grain period and the read
 // position per grain to remove the single beat frequency entirely rather than just shifting it.
-const GRAIN_DURATION_MS = 120
-const GRAIN_PERIOD_MS = 30
+const GRAIN_DURATION_MS = 160
+const GRAIN_PERIOD_MS = 60
 const GRAIN_PERIOD_JITTER_RATIO = 0.6
 const GRAIN_POSITION_JITTER_MS = 8
 const GRAIN_JITTER_MS = 6
@@ -891,6 +891,8 @@ class GranularEngine {
         console.debug('Granular playback started', {
             speed, startPlayhead, tracks: trackBuffers.length,
             sampleRate: this.audioContext.sampleRate,
+            grainDurationMs: GRAIN_DURATION_MS,
+            grainPeriodMs: GRAIN_PERIOD_MS,
             lookaheadSeconds: GRAIN_SCHEDULE_LOOKAHEAD_MS / 1000,
             intervalMs: GRAIN_SCHEDULE_INTERVAL_MS,
         })
