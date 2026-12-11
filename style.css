@@ -43,8 +43,17 @@ div {
 }
 
 #trackVolumes,
-#panningControls {
+#panningControls,
+#testSongVolumes {
     flex-direction: column;
+}
+
+#testSongControls {
+    text-align: center;
+}
+
+#testSongControls button {
+    font-size: 1.25rem;
 }
 
 .trackControlRow,
