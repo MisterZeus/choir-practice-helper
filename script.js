@@ -4,6 +4,9 @@ const fastForwardButton = document.getElementById('fastForward')
 const playPauseButton = document.getElementById('playPause')
 const stopButton = document.getElementById('stop')
 const audioStatus = document.getElementById('audioStatus')
+// Temporary diagnostics for phone testing: ?dbg=nowake,nopos,nosync,nohandlers,latehandlers (or all; latehandlers registers the handlers on Play instead of page load) switches features off to find what hides the media player.
+const debugFlags = new Set(new URLSearchParams(window.location.search).get('dbg')?.split(',') ?? [])
+const isDebugFlagSet = (flag) => debugFlags.has(flag) || debugFlags.has('all')
 // Created in script, like the ZZ Test Song's media element (which shows the Android media player), rather than written in the HTML.
 const audioOutput = document.createElement('audio')
 audioOutput.id = 'audioOutput'
@@ -398,6 +401,9 @@ function clearSilentTrack() {
 }
 
 function syncSilentTrack() {
+    if (isDebugFlagSet('nosync')) {
+        return
+    }
     const songDuration = getTrackDuration()
     if (!silentTrackUrl || !(songDuration > 0) || silentTrackDuration !== songDuration) {
         return
@@ -1071,6 +1077,9 @@ async function playPause() {
         return
     }
 
+    if (debugFlags.has('latehandlers')) {
+        setupMediaSession()
+    }
     const loadGeneration = songLoadGeneration
     const requestId = ++playbackRequestId
     const isCurrentRequest = () => requestId === playbackRequestId && loadGeneration === songLoadGeneration
@@ -1197,6 +1206,9 @@ function stop() {
 }
 
 async function requestWakeLock() {
+    if (isDebugFlagSet('nowake')) {
+        return
+    }
     try {
         if (!('wakeLock' in navigator)) {
             console.log('Wake Lock: API not supported in this browser.')
@@ -1289,6 +1301,9 @@ function updateMediaSessionMetadata() {
 }
 
 function updateMediaSessionPosition() {
+    if (isDebugFlagSet('nopos')) {
+        return
+    }
     if (!('mediaSession' in navigator) || !('setPositionState' in navigator.mediaSession)) {
         return
     }
@@ -1317,7 +1332,9 @@ function updateMediaSessionPlaybackState(state) {
     console.log('Media Session: playback state set to', state)
 }
 
-setupMediaSession()
+if (!isDebugFlagSet('nohandlers') && !debugFlags.has('latehandlers')) {
+    setupMediaSession()
+}
 
 async function setupAudio() {
     const requestedSong = normalizeSongFolder(songFolder)
@@ -1498,7 +1515,7 @@ function startPlayback() {
             granularEngine.start(playhead, activePlaybackSpeed, when)
         }
 
-            syncSilentTrack()
+        syncSilentTrack()
 
         isPlaying = true
         isPaused = false
