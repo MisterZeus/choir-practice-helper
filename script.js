@@ -406,14 +406,14 @@ function clearSilentTrack() {
     audioOutput.load()
 }
 
-function syncSilentTrack() {
+function syncSilentTrack(position = getCurrentPlayhead()) {
     const songDuration = getTrackDuration()
     if (!silentTrackUrl || !(songDuration > 0) || silentTrackDuration !== songDuration) {
         return
     }
     try {
         // Avoid redundant writes: touching playbackRate or currentTime right after play() can disturb the media notification.
-        const target = Math.min(playhead, songDuration)
+        const target = Math.min(position, songDuration)
         if (audioOutput.playbackRate !== activePlaybackSpeed) {
             audioOutput.playbackRate = activePlaybackSpeed
         }
@@ -828,6 +828,11 @@ const GRAIN_RECOVERY_LEAD_MS = 10
 const GRAIN_DIAGNOSTIC_INTERVAL_MS = 10000
 const GRAIN_WARNING_INTERVAL_MS = 5000
 const GRAIN_PROFILE_ENABLED = new URLSearchParams(window.location.search).get('grainProfile') === '1'
+const DIRECT_SPEED_DIAGNOSTIC = new URLSearchParams(window.location.search).get('speedDiagnostic') === 'rate'
+
+if (DIRECT_SPEED_DIAGNOSTIC) {
+    console.info('Speed diagnostic enabled: direct playback changes pitch.')
+}
 
 const GRAIN_ENVELOPE_STEPS = 32
 const GRAIN_ENVELOPE_CURVE = Float32Array.from(
@@ -1298,9 +1303,11 @@ audioOutput.addEventListener('pause', () => {
 })
 
 audioOutput.addEventListener('timeupdate', () => {
-    if (isPlaying && !isSeeking && !isStartingPlayback
-        && Math.abs(audioOutput.currentTime - getCurrentPlayhead()) > SILENT_TRACK_DRIFT_SECONDS) {
-        syncSilentTrack()
+    if (isPlaying && !isSeeking && !isStartingPlayback) {
+        const currentPlayhead = getCurrentPlayhead()
+        if (Math.abs(audioOutput.currentTime - currentPlayhead) > SILENT_TRACK_DRIFT_SECONDS) {
+            syncSilentTrack(currentPlayhead)
+        }
     }
 })
 
@@ -1629,11 +1636,12 @@ function startPlayback() {
         playbackStartedAt = audioContext.currentTime + 0.05
         const when = playbackStartedAt
 
-        if (Math.abs(activePlaybackSpeed - 1) < 0.001) {
+        if (DIRECT_SPEED_DIAGNOSTIC || Math.abs(activePlaybackSpeed - 1) < 0.001) {
             sourceNodes = []
             trackBuffers.forEach((buffer, index) => {
                 const source = audioContext.createBufferSource()
                 source.buffer = buffer
+                if (DIRECT_SPEED_DIAGNOSTIC) { source.playbackRate.value = activePlaybackSpeed }
                 source.connect(gainNodes[index])
                 source.start(when, playhead)
                 sourceNodes.push(source)
@@ -1645,7 +1653,7 @@ function startPlayback() {
             granularEngine.start(playhead, activePlaybackSpeed, when)
         }
 
-        syncSilentTrack()
+        syncSilentTrack(playhead)
 
         isPlaying = true
         isPaused = false
