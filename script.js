@@ -528,6 +528,8 @@ async function populateSongSelect() {
             )
         } else {
             void preloadSongAudioBuffers(songFolder)
+            // Load the tracks now, so the first tap can start the real-length silent media track straight away.
+            void setupAudio()
         }
     } catch (error) {
         console.error('Error populating song select', error)
