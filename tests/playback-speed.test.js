@@ -224,8 +224,11 @@ test('the silent track matches the song length, follows seeks and speed, and is 
     assert.deepEqual(Array.from(app.context.revoked), [])
     const wav = Buffer.from(await app.context.blobs[0].arrayBuffer())
     assert.equal(wav.readUInt32LE(24), 8000)
-    assert.equal(wav.readUInt32LE(40), 30 * 8000)
-    assert.equal(wav.length, 44 + 30 * 8000)
+    assert.equal(wav.readUInt32LE(40), 30 * 8000 * 2)
+    assert.equal(wav.readUInt16LE(34), 16)
+    const peak = Math.max(...Array.from({ length: 8000 }, (_, index) => Math.abs(wav.readInt16LE(44 + index * 2))))
+    assert.ok(peak > 50 && peak < 200, `expected an inaudible but non-zero signal, got peak ${peak}`)
+    assert.equal(wav.length, 44 + 30 * 8000 * 2)
     assert.equal(output.paused, false)
 
     app.audio.currentTime = 5
@@ -264,7 +267,7 @@ test('loading the tracks attaches the real-length silent track before the first 
     assert.equal(await app.context.setupAudio(), true)
     const output = app.elements.get('audioOutput')
     assert.equal(output.src, 'blob:real')
-    assert.equal(app.context.blobs[0].size, 44 + 30 * 8000)
+    assert.equal(app.context.blobs[0].size, 44 + 30 * 8000 * 2)
     assert.equal(output.loop, false)
     assert.equal(output.paused, true)
 })
@@ -275,7 +278,7 @@ test('a short silent primer starts the media element before the song has loaded'
     app.context.blobs = []
     await app.context.playPause()
     assert.equal(app.elements.get('audioOutput').src, 'blob:primer')
-    assert.equal(app.context.blobs[0].size, 44 + 8000)
+    assert.equal(app.context.blobs[0].size, 44 + 8000 * 2)
     assert.equal(app.elements.get('audioOutput').loop, true)
 })
 test('loading tracks does not wait for a suspended audio context to resume', async () => {
