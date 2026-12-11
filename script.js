@@ -16,6 +16,7 @@ const speedLabel = document.getElementById('speedLabel')
 const trackVolumes = document.getElementById('trackVolumes')
 const panPresets = document.getElementById('panPresets')
 const songSelect = document.getElementById('songSelect')
+const normalSongControls = document.getElementById('normalSongControls')
 const fullMonoButton = document.getElementById('presetFullMono')
 const fullStereoButton = document.getElementById('presetChoirStereo')
 const leaderStereoButton = document.getElementById('presetLeaderStereo')
@@ -33,6 +34,8 @@ let panningSliders = []
 const voiceNamesByOrder = ['soprano', 'alto', 'tenor', 'bass', 'top', 'middle', 'bottom', 'voice']
 const voiceLabels = { soprano: 'S', alto: 'A', tenor: 'T', bass: 'B', voice: 'V', top: 'Top', middle: 'Mid', bottom: 'Bot' }
 const SEEK_SKIP_SECONDS = 5
+const TEST_SONG = 'ZZ Test Song'
+const TEST_SOURCE_SONG = 'Accentuate'
 
 function restoreStateFromUrl() {
     const params = new URLSearchParams(window.location.search)
@@ -430,6 +433,10 @@ async function populateSongSelect() {
             return
         }
 
+        if (getSongFilesFromAudioPaths(audioPaths, TEST_SOURCE_SONG).length === 4 && !songFolders.includes(TEST_SONG)) {
+            songFolders.push(TEST_SONG)
+        }
+
         songFolders.forEach((folderName) => {
             const option = document.createElement('option')
             option.value = folderName
@@ -444,7 +451,12 @@ async function populateSongSelect() {
         songFolder = selectedValue
         songSelect.value = selectedValue
         updateUrlFromState()
-        void preloadSongAudioBuffers(songFolder)
+        if (songFolder === TEST_SONG) {
+            normalSongControls.hidden = true
+            window.testSong.activate(getSongFilesFromAudioPaths(audioPaths, TEST_SOURCE_SONG))
+        } else {
+            void preloadSongAudioBuffers(songFolder)
+        }
     } catch (error) {
         console.error('Error populating song select', error)
         const fallbackOption = document.createElement('option')
@@ -463,12 +475,27 @@ if (songSelect) {
             return
         }
 
+        const wasTestSong = songFolder === TEST_SONG
+        if (wasTestSong) {
+            window.testSong.deactivate()
+        }
         songFolder = selectedSong
         updateUrlFromState()
-        void preloadSongAudioBuffers(songFolder)
-
         resetUiForNewSong()
 
+        normalSongControls.hidden = selectedSong === TEST_SONG
+        if (selectedSong === TEST_SONG) {
+            const generation = songLoadGeneration
+            const files = await refreshSongFiles(TEST_SOURCE_SONG)
+            if (generation === songLoadGeneration && songFolder === TEST_SONG) {
+                window.testSong.activate(files)
+            }
+            return
+        }
+        if (wasTestSong) {
+            setupMediaSession()
+        }
+        void preloadSongAudioBuffers(songFolder)
         await setupAudio()
     })
 }
@@ -681,7 +708,9 @@ if (is_iOS_Safari) {
     audioFileExtension = ".aac"
 }
 
-void preloadSongAudioBuffers(songFolder)
+if (songFolder !== TEST_SONG) {
+    void preloadSongAudioBuffers(songFolder)
+}
 
 let songFiles = []
 
