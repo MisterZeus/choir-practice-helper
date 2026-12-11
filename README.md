@@ -8,7 +8,7 @@ On supported browsers and devices, the current song and playback controls also a
 
 The app routes the mixed audio through an audio element where media streams are supported, which may improve background playback. It falls back to direct Web Audio output otherwise. Playback at speeds other than 1x also depends on background timers, which some browsers may throttle.
 
-For phone testing, **ZZ Test Song** uses the Accentuate recordings without changing playback for other songs. Its plain route plays the soprano file directly; its mixed route plays all four files through Web Audio. Try locking the phone with each route separately. The experimental mix may not keep the voices perfectly synchronized.
+For phone testing, **ZZ Test Song** uses the Accentuate recordings without changing playback for other songs. Its plain route plays the soprano file directly; its mixed route plays all four files through Web Audio. Both report the soprano track's duration and position to Media Session when supported. Try locking the phone with each route separately. The experimental mix may not keep the voices perfectly synchronized.
 
 ## How to use this tool for your own choir
 

@@ -12,6 +12,7 @@ function createTestSong(options = {}) {
             value: '1',
             currentTime: 0,
             duration: 60,
+            playbackRate: 1,
             paused: true,
             addEventListener(type, handler) { this.listeners[type] = handler },
             dispatch(type) { this.listeners[type]?.() },
@@ -48,16 +49,80 @@ function createTestSong(options = {}) {
         close() { this.closed = true; return Promise.resolve() }
     }
     const handlers = {}
-    const mediaSession = { setActionHandler(action, handler) { handlers[action] = handler } }
+    const positionStates = []
+    const mediaSession = {
+        setActionHandler(action, handler) { handlers[action] = handler },
+        setPositionState(state) { positionStates.push(state ? { ...state } : null) },
+    }
+    if (options.noPositionState) delete mediaSession.setPositionState
     const window = { AudioContext }
     const document = { getElementById: (id) => elements[id], createElement: element }
     const context = vm.createContext({ window, document, navigator: { mediaSession }, console, TypeError })
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'test-song.js'), 'utf8'), context)
-    return { song: window.testSong, elements, contexts, handlers, mediaSession }
+    return { song: window.testSong, elements, contexts, handlers, mediaSession, positionStates }
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 const files = ['soprano.opus', 'alto.opus', 'tenor.opus', 'bass.opus']
+
+test('reports duration and position throughout playback and clears stale session data', async () => {
+    const app = createTestSong()
+    app.song.activate(files)
+    const [track] = app.elements.testSongMedia.children
+    track.duration = NaN
+    track.dispatch('durationchange')
+    assert.equal(app.positionStates.at(-1), null)
+    track.duration = 125.5
+    track.dispatch('loadedmetadata')
+    assert.deepEqual(app.positionStates.at(-1), { duration: 125.5, position: 0, playbackRate: 1 })
+
+    app.elements.testSongPlay.dispatch('click')
+    await tick()
+    track.currentTime = 12.5
+    track.dispatch('timeupdate')
+    assert.deepEqual(app.positionStates.at(-1), { duration: 125.5, position: 12.5, playbackRate: 1 })
+    app.handlers.pause()
+    app.handlers.seekto({ seekTime: 50 })
+    assert.deepEqual(app.positionStates.at(-1), { duration: 125.5, position: 50, playbackRate: 1 })
+    track.currentTime = 130
+    track.dispatch('seeked')
+    assert.equal(app.positionStates.at(-1).position, 125.5)
+    app.handlers.stop()
+    assert.equal(app.positionStates.at(-1).position, 0)
+    app.song.deactivate()
+    assert.equal(app.positionStates.at(-1), null)
+})
+
+test('mixed playback reports the primary track and resets position when routes change', async () => {
+    const app = createTestSong()
+    app.song.activate(files)
+    app.elements.testSongRoute.value = 'mixed'
+    app.elements.testSongRoute.dispatch('change')
+    const tracks = app.elements.testSongMedia.children
+    tracks[0].duration = 42
+    tracks[0].dispatch('durationchange')
+    app.elements.testSongPlay.dispatch('click')
+    await tick()
+    tracks[0].currentTime = 10
+    tracks[1].currentTime = 20
+    tracks[1].dispatch('timeupdate')
+    assert.equal(app.positionStates.at(-1).position, 0)
+    tracks[0].dispatch('timeupdate')
+    assert.deepEqual(app.positionStates.at(-1), { duration: 42, position: 10, playbackRate: 1 })
+    app.elements.testSongRoute.value = 'plain'
+    app.elements.testSongRoute.dispatch('change')
+    assert.deepEqual(app.positionStates.slice(-2), [null, { duration: 60, position: 0, playbackRate: 1 }])
+})
+
+test('playback works when the position state API is unavailable', async () => {
+    const app = createTestSong({ noPositionState: true })
+    app.song.activate(files)
+    app.elements.testSongPlay.dispatch('click')
+    await tick()
+    assert.equal(app.elements.testSongMedia.children[0].paused, false)
+    app.handlers.seekto({ seekTime: 30 })
+    assert.equal(app.elements.testSongMedia.children[0].currentTime, 30)
+})
 
 test('plain test playback uses a single audio element without Web Audio', async () => {
     const app = createTestSong()
