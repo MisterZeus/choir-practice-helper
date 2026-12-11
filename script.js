@@ -1172,7 +1172,7 @@ function stop() {
         stopButton.textContent = '⏹️'
         updateTrackProgress()
         void releaseWakeLock()
-        updateMediaSessionPlaybackState('none')
+        updateMediaSessionPlaybackState('paused')
         updateMediaSessionPosition()
 
         if (is_iOS_Safari && !isPlaying) {
@@ -1628,7 +1628,7 @@ function updateTrackProgress() {
             clearInterval(progressTimer)
             playPauseButton.textContent = '▶️'
             void releaseWakeLock()
-            updateMediaSessionPlaybackState('none')
+            updateMediaSessionPlaybackState('paused')
             updateMediaSessionPosition()
         }
 
