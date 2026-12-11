@@ -255,6 +255,14 @@ test('a short silent primer starts the media element before the song has loaded'
     assert.equal(app.context.blobs[0].size, 44 + 8000)
     assert.equal(app.elements.get('audioOutput').loop, true)
 })
+test('loading tracks does not wait for a suspended audio context to resume', async () => {
+    const app = createApp()
+    app.audio.state = 'suspended'
+    app.audio.resume = () => new Promise(() => {})
+    vm.runInContext('gainNodes = []', app.context)
+    assert.equal(await app.context.setupAudio(), true)
+})
+
 test('reports media element playback failures without starting the mixer', async () => {
     const app = createApp(30, { playError: new Error('blocked') })
     await app.context.playPause()
