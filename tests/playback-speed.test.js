@@ -124,6 +124,31 @@ test('speed labels use one decimal place for integer speeds', () => {
     assert.equal(app.elements.get('speedLabel').textContent, '2.0x')
 })
 
+test('loop button repeats the playing song from the start', () => {
+    const app = createApp(10)
+    const loopButton = app.elements.get('loopToggle')
+
+    assert.equal(loopButton.textContent, '🔁')
+    loopButton.listeners.click()
+    assert.equal(loopButton.textContent, '🔁')
+    assert.equal(loopButton.attributes['aria-pressed'], 'true')
+    assert.equal(app.elements.get('audioOutput').loop, true)
+
+    app.context.startPlayback()
+    const previousSourceCount = app.sources.length
+    app.audio.currentTime = 10.05
+    app.context.updateTrackProgress()
+
+    assert.equal(vm.runInContext('isPlaying', app.context), true)
+    assert.equal(vm.runInContext('playhead', app.context), 0)
+    assert.ok(app.sources.length > previousSourceCount)
+
+    loopButton.listeners.click()
+    assert.equal(loopButton.textContent, '🔁')
+    assert.equal(loopButton.attributes['aria-pressed'], 'false')
+    assert.equal(app.elements.get('audioOutput').loop, false)
+})
+
 test('changing speed while paused applies it when playback starts', () => {
     const app = createApp()
     app.changeSpeed('0.6')

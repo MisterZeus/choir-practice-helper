@@ -16,6 +16,7 @@ const backingVolumeControl = document.getElementById('backingVolumeControl')
 const panningControls = document.getElementById('panningControls')
 const progressLabel = document.getElementById('progressLabel')
 const trackProgressSlider = document.getElementById('trackProgress')
+const loopToggleButton = document.getElementById('loopToggle')
 const speedControl = document.getElementById('speedControl')
 const speedLabel = document.getElementById('speedLabel')
 const trackVolumes = document.getElementById('trackVolumes')
@@ -387,7 +388,7 @@ function loadSilentTrack(songDuration) {
     silentTrackUrl = URL.createObjectURL(createSilentWavBlob(target))
     silentTrackDuration = target
     // Loop the primer so it never ends, and drops the media notification, while the song is still loading.
-    audioOutput.loop = !(songDuration > 0)
+    audioOutput.loop = !(songDuration > 0) || isLooping
     audioOutput.src = silentTrackUrl
     if (previousUrl) {
         URL.revokeObjectURL(previousUrl)
@@ -800,6 +801,7 @@ let gainNodes = []
 let panners = []
 let sourceNodes = []
 let isPlaying = false
+let isLooping = false
 let isPaused = true
 let isSeeking = false
 let resumePlaybackAfterSeeking = false
@@ -1788,17 +1790,23 @@ function updateTrackProgress() {
 
         let currentTime = isPlaying ? getCurrentPlayhead() : playhead
         if (currentTime >= duration) {
-            currentTime = duration
-            playhead = duration
-            stopSourceNodes()
-            isPlaying = false
-            isPaused = true
-            audioOutput.pause()
-            clearInterval(progressTimer)
-            playPauseButton.textContent = '▶️'
-            void releaseWakeLock()
-            updateMediaSessionPlaybackState('paused')
-            updateMediaSessionPosition()
+            if (isLooping) {
+                playhead = 0
+                currentTime = 0
+                startPlayback()
+            } else {
+                currentTime = duration
+                playhead = duration
+                stopSourceNodes()
+                isPlaying = false
+                isPaused = true
+                audioOutput.pause()
+                clearInterval(progressTimer)
+                playPauseButton.textContent = '▶️'
+                void releaseWakeLock()
+                updateMediaSessionPlaybackState('paused')
+                updateMediaSessionPosition()
+            }
         }
 
         trackProgressSlider.value = (100 * currentTime) / duration
@@ -1949,6 +1957,18 @@ trackProgressSlider.addEventListener('change', (event) => {
     isSeeking = false
     resumePlaybackAfterSeeking = false
 })
+
+function updateLoopToggleButton() {
+    loopToggleButton.textContent = '🔁'
+    loopToggleButton.setAttribute('aria-pressed', isLooping ? 'true' : 'false')
+}
+
+loopToggleButton.addEventListener('click', () => {
+    isLooping = !isLooping
+    updateLoopToggleButton()
+    audioOutput.loop = !(getTrackDuration() > 0) || isLooping
+})
+updateLoopToggleButton()
 
 if (speedControl) {
     speedControl.addEventListener('input', (event) => {
