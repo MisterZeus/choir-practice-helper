@@ -169,7 +169,8 @@ test('loop button repeats the playing song without stopping or restarting the au
     loopButton.listeners.click()
     assert.equal(loopButton.textContent, '🔁')
     assert.equal(loopButton.attributes['aria-pressed'], 'false')
-    assert.equal(app.elements.get('audioOutput').loop, false)
+    // The silent media element keeps looping: it free-runs at 1x, so a slower song can outlast it.
+    assert.equal(app.elements.get('audioOutput').loop, true)
     assert.deepEqual(app.sources[0].stops, [0])
     assert.equal(app.sources.length, previousSourceCount + 1)
     assert.equal(app.sources.at(-1).loop, false)
@@ -372,8 +373,10 @@ test('plays the mixer directly and keeps a silent media element in step with it'
     assert.equal(output.paused, true)
 })
 
-test('the silent track matches the song length, follows seeks and speed, and is released on song change', async () => {
-    const app = createApp(30)
+test('the silent track matches the song length, free-runs at 1x while looping, and is released on song change', async () => {
+    const positions = []
+    const mediaSession = { setActionHandler() {}, setPositionState(state) { positions.push(state) } }
+    const app = createApp(30, { navigator: { mediaSession } })
     vm.runInContext(`URL = { createObjectURL: (blob) => { const url = 'blob:' + (++globalThis.counter); globalThis.blobs.push(blob); return url }, revokeObjectURL: (url) => globalThis.revoked.push(url) }`, app.context)
     app.context.counter = 0
     app.context.blobs = []
@@ -392,58 +395,17 @@ test('the silent track matches the song length, follows seeks and speed, and is 
     assert.ok(peak > 50 && peak < 200, `expected an inaudible but non-zero signal, got peak ${peak}`)
     assert.equal(wav.length, 44 + 30 * 8000 * 2)
     assert.equal(output.paused, false)
-
-    app.audio.currentTime = 5
-    const slider = app.elements.get('trackProgress')
-    slider.value = '50'
-    slider.listeners.input({ target: slider })
-    slider.listeners.change({ target: slider })
-    assert.equal(output.currentTime, 15)
-    app.changeSpeed('0.6')
-    assert.equal(output.playbackRate, 0.6)
-
-    app.audio.currentTime = 10.05
-    output.currentTime = 1
-    output.listeners.timeupdate()
-    assert.ok(Math.abs(output.currentTime - 18) < 1e-9)
-    assert.ok(Math.abs(output.currentTime - vm.runInContext('getCurrentPlayhead()', app.context)) < 1e-9)
-    const aligned = output.currentTime
-    output.currentTime = aligned + 0.1
-    output.listeners.timeupdate()
-    assert.equal(output.currentTime, aligned + 0.1)
-
-    app.audio.currentTime = 100
-    output.currentTime = 0
-    output.listeners.timeupdate()
-    assert.equal(output.currentTime, 30)
-
-    app.context.resetUiForNewSong()
-    assert.deepEqual(Array.from(app.context.revoked), ['blob:1'])
-    assert.equal(output.src, undefined)
-})
-
-test('the fixed-rate diagnostic keeps the silent track at 1x, looping and free-running', async () => {
-    const positions = []
-    const mediaSession = { setActionHandler() {}, setPositionState(state) { positions.push(state) } }
-    const app = createApp(30, { search: '?silentTrackRate=fixed', navigator: { mediaSession } })
-    vm.runInContext("URL = { createObjectURL: () => 'blob:fixed', revokeObjectURL() {} }", app.context)
-    vm.runInContext('gainNodes = []', app.context)
-    const output = app.elements.get('audioOutput')
-
-    await app.context.playPause()
-    assert.equal(output.src, 'blob:fixed')
     assert.equal(output.loop, true)
-    assert.equal(output.playbackRate, 1)
+    assert.equal('playbackRate' in output, false)
 
+    // Changing speed must not time-stretch the element (that made Firefox Android stutter).
     app.changeSpeed('0.6')
     assert.equal(vm.runInContext('activePlaybackSpeed', app.context), 0.6)
-    assert.equal(output.playbackRate, 1)
+    assert.equal('playbackRate' in output, false)
 
-    // Seeking and drift correction must not touch the free-running element.
+    // Seeking must not touch the free-running element.
     output.currentTime = 7
     app.audio.currentTime = 10.05
-    output.listeners.timeupdate()
-    assert.equal(output.currentTime, 7)
     const slider = app.elements.get('trackProgress')
     slider.value = '50'
     slider.listeners.input({ target: slider })
@@ -453,11 +415,14 @@ test('the fixed-rate diagnostic keeps the silent track at 1x, looping and free-r
     // Turning the song loop off must not let the element end before the slower song does.
     app.elements.get('loopToggle').listeners.click()
     app.elements.get('loopToggle').listeners.click()
-    output.listeners.timeupdate()
     assert.equal(output.loop, true)
 
     // The system controls still get the real speed from the Media Session position state.
     assert.equal(positions.at(-1).playbackRate, 0.6)
+
+    app.context.resetUiForNewSong()
+    assert.deepEqual(Array.from(app.context.revoked), ['blob:1'])
+    assert.equal(output.src, undefined)
 })
 
 test('loading the tracks attaches the real-length silent track before the first tap', async () => {
@@ -475,7 +440,7 @@ test('loading the tracks attaches the real-length silent track before the first 
     const output = app.elements.get('audioOutput')
     assert.equal(output.src, 'blob:real')
     assert.equal(app.context.blobs[0].size, 44 + 30 * 8000 * 2)
-    assert.equal(output.loop, false)
+    assert.equal(output.loop, true)
     assert.equal(output.paused, true)
 })
 
@@ -717,29 +682,6 @@ test('changing speed during playback restarts at the current position and cancel
     assert.equal(vm.runInContext('activePlaybackSpeed', app.context), 1)
 })
 
-test('direct-rate diagnostic plays each track at the requested speed and preserves the playhead', () => {
-    const app = createApp(30, { search: '?speedDiagnostic=rate' })
-    vm.runInContext('trackBuffers = [{ duration }, { duration }]; gainNodes = [{}, {}]', app.context)
-    app.changeSpeed('0.6')
-    app.context.startPlayback()
-
-    assert.equal(app.sources.length, 2)
-    assert.ok(app.sources.every((source) => source.playbackRate.value === 0.6))
-    assert.ok(app.sources.every((source) => source.startArgs[0] === 0.05 && source.startArgs[1] === 0))
-    assert.equal(vm.runInContext('granularEngine', app.context), null)
-
-    app.audio.currentTime = 2.05
-    app.changeSpeed('1.4')
-    assert.equal(app.sources.length, 4)
-    assert.ok(app.sources.slice(0, 2).every((source) => source.stops.length === 1))
-    assert.ok(app.sources.slice(2).every((source) => source.playbackRate.value === 1.4))
-    assert.ok(app.sources.slice(2).every((source) => Math.abs(source.startArgs[1] - 1.2) < 1e-9))
-    assert.equal(vm.runInContext('granularEngine', app.context), null)
-
-    app.context.stop()
-    assert.ok(app.sources.slice(2).every((source) => source.stops.length === 1))
-})
-
 test('finishing grain scheduling leaves the last grains playing', () => {
     const app = createApp(0.02)
     app.changeSpeed('1.4')
@@ -776,74 +718,6 @@ test('lighter grains stay overlapping and limit node creation across five tracks
             assert.ok(start < previous[0] + previous[2], 'successive grains must overlap')
         }
     }
-})
-
-test('granular profiling is opt-in and reports timings, branches and scheduling delay', () => {
-    let clock = 0
-    const messages = []
-    const testConsole = Object.create(console)
-    testConsole.info = (message, data) => messages.push([message, JSON.parse(data)])
-    const app = createApp(30, {
-        search: '?grainProfile=1',
-        performance: { now: () => clock++ },
-        console: testConsole,
-    })
-    vm.runInContext('trackBuffers = [{ duration }, { duration: 0.01 }, { duration }]; gainNodes = [{}, {}, null]', app.context)
-    app.changeSpeed('0.6')
-    app.context.startPlayback()
-    app.sources[0].onended()
-    clock += 100
-    app.audio.currentTime = 11
-    vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
-    app.context.stopSourceNodes()
-
-    const reports = messages.filter(([message]) => message === 'Granular profile').map(([, data]) => data)
-    assert.deepEqual(reports.map((report) => report.reason), ['periodic', 'stop'])
-    const report = reports[1]
-    assert.equal(report.speed, 0.6)
-    assert.equal(report.tracks, 3)
-    assert.equal(report.branches.schedulerCalls, 2)
-    assert.equal(report.branches.lateBatches, 1)
-    assert.equal(report.branches.sourcesEnded, 1)
-    assert.ok(report.branches.missingGain > 0)
-    assert.ok(report.branches.pastBufferEnd > 0)
-    assert.ok(report.branches.sourcesStopped > 0)
-    assert.ok(report.maxTimerDelayMs > 0)
-    assert.ok(report.maxActiveSources > 0)
-    assert.ok(report.timings.scheduleAheadLoop.calls >= 2)
-    assert.ok(report.timings.envelopeSetup.totalMs > 0)
-    assert.ok(report.timings.sourceSetup.totalMs > 0)
-    assert.ok(report.timings.sourceStartAndStop.totalMs > 0)
-    assert.ok(report.timings.stop.totalMs > 0)
-
-    const unprofiled = createApp(30, { performance: { now: () => { throw new Error('profiling should be disabled') } } })
-    unprofiled.changeSpeed('0.6')
-    unprofiled.context.startPlayback()
-    unprofiled.context.stopSourceNodes()
-    assert.equal(vm.runInContext('granularEngine.diagnostics', unprofiled.context), null)
-})
-
-test('granular profiling detects sources scheduled late and the end-of-track branch', () => {
-    const reports = []
-    const testConsole = Object.create(console)
-    testConsole.info = (message, data) => reports.push(JSON.parse(data))
-    const app = createApp(0.02, { search: '?grainProfile=1', console: testConsole })
-    const createBufferSource = app.audio.createBufferSource
-    app.audio.createBufferSource = () => {
-        const source = createBufferSource()
-        app.audio.currentTime = 1
-        return source
-    }
-
-    app.changeSpeed('1.4')
-    app.context.startPlayback()
-    app.context.stopSourceNodes()
-
-    const report = reports.at(-1)
-    assert.ok(report.branches.lateSources > 0)
-    assert.ok(report.minSourceLeadMs < 0)
-    assert.ok(report.branches.shortenedGrains > 0)
-    assert.equal(report.branches.endOfTrack, 1)
 })
 
 for (const speed of [0.6, 0.8]) {
