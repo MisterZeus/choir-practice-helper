@@ -1058,3 +1058,74 @@ test('play does not start a stale load after the selected song changes', async (
     assert.equal(app.elements.get('stop').disabled, true)
     assert.equal(app.elements.get('audioStatus').textContent, '')
 })
+
+test('volumes, mutes and pans set by hand are remembered per voice and applied to later songs', async () => {
+    const storage = createStorage()
+    const app = createApp(30, { localStorage: storage })
+
+    let rows = await loadSong(app, ['./songs/A/sop-a.opus', './songs/A/alto-a.opus', './songs/A/tenor-a.opus'])
+    rows[1].volumeSlider.value = '0.4'
+    rows[1].volumeSlider.listeners.input({ target: rows[1].volumeSlider })
+    rows[2].muteButton.listeners.click()
+    let sliders = app.elements.get('panningControls').querySelectorAll('input.pan')
+    sliders[0].value = '0.25'
+    sliders[0].listeners.input({ target: sliders[0] })
+    assert.deepEqual(storage.saved().voiceVolumes, { alto: 0.4 })
+    assert.deepEqual(storage.saved().mutedVoices, { tenor: true })
+    assert.deepEqual(storage.saved().voicePans, { soprano: 0.25 })
+
+    // The next song lists its voices in another order; each voice gets its own saved values.
+    app.context.resetUiForNewSong()
+    rows = await loadSong(app, ['./songs/B/tenor-b.opus', './songs/B/alto-b.opus', './songs/B/sop-b.opus', './songs/B/bass-b.opus'])
+    const gains = vm.runInContext('gainNodes', app.context)
+    const panners = vm.runInContext('panners', app.context)
+    assert.deepEqual(Array.from(gains, (gain) => gain.gain.value), [0, 0.4, 1, 1])
+    assert.equal(rows[1].volumeSlider.value, 0.4)
+    assert.equal(rows[0].muteButton.attributes['aria-pressed'], 'true')
+    assert.equal(rows[0].muteButton.textContent, '🔇')
+    assert.equal(panners[2].pan.value, 0.25)
+    // A voice without a saved pan keeps the default choir-stereo position.
+    assert.equal(panners[3].pan.value, -1)
+
+    // Unmuting is remembered too.
+    rows[0].muteButton.listeners.click()
+    assert.deepEqual(storage.saved().mutedVoices, { tenor: false })
+})
+
+test('a pan preset is remembered and clears the hero voice and hand-set volumes and pans', async () => {
+    const storage = createStorage({ heroVoice: 'alto', voiceVolumes: { soprano: 0.3 }, voicePans: { alto: 0.5 } })
+    const app = createApp(30, { localStorage: storage })
+    await loadSong(app, ['./songs/A/sop-a.opus', './songs/A/alto-a.opus'])
+    let gains = vm.runInContext('gainNodes', app.context)
+    let panners = vm.runInContext('panners', app.context)
+    // Hand-set values go on top of the hero mix.
+    assert.equal(vm.runInContext('heroTrackIndex', app.context), 1)
+    assert.deepEqual(Array.from(gains, (gain) => gain.gain.value), [0.3, 1])
+    assert.equal(panners[1].pan.value, 0.5)
+
+    app.elements.get('presetFullMono').listeners.click()
+    assert.deepEqual(storage.saved(), { heroVoice: null, voiceVolumes: {}, voicePans: {}, panPreset: 'fullMono' })
+
+    app.context.resetUiForNewSong()
+    await loadSong(app, ['./songs/B/sop-b.opus', './songs/B/alto-b.opus', './songs/B/bass-b.opus'])
+    gains = vm.runInContext('gainNodes', app.context)
+    panners = vm.runInContext('panners', app.context)
+    assert.equal(vm.runInContext('heroTrackIndex', app.context), -1)
+    assert.ok(gains.every((gain) => gain.gain.value === 1))
+    assert.ok(panners.every((panner) => panner.pan.value === 0))
+})
+
+test('the loop setting and the last song picked are remembered', () => {
+    const storage = createStorage({ loop: true, song: 'Be My Baby' })
+    const app = createApp(30, { localStorage: storage })
+    assert.equal(vm.runInContext('isLooping', app.context), true)
+    assert.equal(app.elements.get('loopToggle').attributes['aria-pressed'], 'true')
+    assert.equal(vm.runInContext('songFolder', app.context), 'Be My Baby')
+
+    app.elements.get('loopToggle').listeners.click()
+    assert.equal(storage.saved().loop, false)
+
+    // A song in the link wins over the saved one.
+    const linked = createApp(30, { localStorage: storage, search: '?s=Accentuate' })
+    assert.equal(vm.runInContext('songFolder', linked.context), 'Accentuate')
+})

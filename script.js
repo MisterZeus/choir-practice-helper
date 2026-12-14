@@ -41,7 +41,8 @@ const voiceLabels = { soprano: 'S', alto: 'A', tenor: 'T', bass: 'B', voice: 'V'
 // Keep the rewind and fast-forward aria-labels in index.html in step with this value.
 const SEEK_SKIP_SECONDS = 5
 
-// A singer's own part, the practice speed and the backing level are remembered between visits and songs.
+// The singer's settings are remembered between visits and songs: their own part (hero voice), the practice speed,
+// the backing level, the loop button, the last song picked, the pan preset and, per voice, volume, mute and pan.
 const SETTINGS_KEY = 'choirPracticeHelper.settings'
 
 function loadSavedSettings() {
@@ -61,11 +62,22 @@ function saveSettings(changes) {
     }
 }
 
+// Volumes, mutes and pans are remembered per voice (soprano, alto, ...), so they carry over to every song with that voice.
+function getSavedVoiceSettings(key) {
+    const saved = loadSavedSettings()[key]
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
+}
+
+function saveVoiceSetting(key, voiceName, value) {
+    saveSettings({ [key]: { ...getSavedVoiceSettings(key), [voiceName]: value } })
+}
+
 function restoreStateFromUrl() {
     const params = new URLSearchParams(window.location.search)
 
-    const restoredSong = params.get('s')
-    const normalizedSong = normalizeSongFolder(restoredSong)
+    // A song in the link wins; otherwise the last song picked comes back.
+    const restoredSong = params.get('s') || loadSavedSettings().song
+    const normalizedSong = typeof restoredSong === 'string' ? normalizeSongFolder(restoredSong) : ''
 
     if (normalizedSong) {
         songFolder = normalizedSong
@@ -599,6 +611,7 @@ if (songSelect) {
         }
 
         songFolder = selectedSong
+        saveSettings({ song: selectedSong })
         updateUrlFromState()
         resetUiForNewSong()
 
@@ -629,7 +642,10 @@ function createTrackControlRow(index, label, voiceName) {
     muteButton.setAttribute('aria-label', `Mute ${voiceName}`)
     muteButton.setAttribute('aria-pressed', 'false')
     muteButton.textContent = '🔊'
-    muteButton.addEventListener('click', () => muteTrack(index))
+    muteButton.addEventListener('click', () => {
+        muteTrack(index)
+        saveVoiceSetting('mutedVoices', voiceName, mutedStates[index] === true)
+    })
 
     const volumeSlider = document.createElement('input')
     volumeSlider.type = 'range'
@@ -643,6 +659,7 @@ function createTrackControlRow(index, label, voiceName) {
     volumeSlider.disabled = true
     volumeSlider.addEventListener('input', (event) => {
         changeVolume(event.target.value, index)
+        saveVoiceSetting('voiceVolumes', voiceName, parseFloat(event.target.value))
     })
 
     const presetButton = document.createElement('button')
@@ -654,7 +671,13 @@ function createTrackControlRow(index, label, voiceName) {
     presetButton.textContent = '🦸'
     presetButton.addEventListener('click', () => {
         toggleHeroVoice(index)
-        saveSettings({ heroVoice: heroTrackIndex === -1 ? null : getTrackVoice(heroTrackIndex) })
+        // The hero mix replaces any volumes and pans set by hand. Turning the hero off returns to choir stereo.
+        saveSettings({
+            heroVoice: heroTrackIndex === -1 ? null : getTrackVoice(heroTrackIndex),
+            voiceVolumes: {},
+            voicePans: {},
+            ...(heroTrackIndex === -1 ? { panPreset: 'choirStereo' } : {}),
+        })
     })
 
     row.append(labelElement, muteButton, volumeSlider, presetButton)
@@ -681,7 +704,46 @@ function toggleHeroVoice(index) {
     updateHeroPresetButtons()
 }
 
-// Called once a song's controls and audio nodes exist: picks the singer's remembered part again, if this song has it.
+// Called once a song's controls and audio nodes exist. Each layer goes on top of the one before: the pan preset,
+// then the hero voice, then any volumes and pans set by hand for this song's voices, then the mutes.
+function applySavedMix() {
+    try {
+        const trackCount = getExpectedTrackCount()
+        // The pan sliders start in choir stereo, so only a different saved preset needs applying.
+        const presetName = loadSavedSettings().panPreset
+        if (Object.hasOwn(PAN_PRESETS, presetName)) {
+            updatePanningValues(...PAN_PRESETS[presetName](trackCount))
+        }
+
+        applySavedHeroVoice()
+
+        const voices = Array.from({ length: trackCount }, (_, index) => getTrackVoice(index))
+        const savedValue = (settings, voice, min, max) => {
+            const value = parseFloat(settings[voice])
+            return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : null
+        }
+
+        const savedVolumes = getSavedVoiceSettings('voiceVolumes')
+        updateTrackVolumes(...voices.map((voice, index) => savedValue(savedVolumes, voice, 0, 1) ?? trackVolumeValues[index]))
+
+        const savedPans = getSavedVoiceSettings('voicePans')
+        updatePanningValues(...voices.map((voice, index) => {
+            const pan = savedValue(savedPans, voice, -1, 1)
+            return pan ?? (panningSliders[index] ? panningSliders[index].value : 0)
+        }))
+
+        const savedMutes = getSavedVoiceSettings('mutedVoices')
+        voices.forEach((voice, index) => {
+            if (savedMutes[voice] === true && !mutedStates[index]) {
+                muteTrack(index)
+            }
+        })
+    } catch (error) {
+        console.error('Error applying the saved mix', error)
+    }
+}
+
+// Picks the singer's remembered part again, if this song has it.
 function applySavedHeroVoice() {
     try {
         const voice = loadSavedSettings().heroVoice
@@ -786,6 +848,7 @@ function createPanningControls() {
             if (panners[index]) {
                 panners[index].pan.value = parseFloat(event.target.value)
             }
+            saveVoiceSetting('voicePans', getTrackVoice(index), parseFloat(event.target.value))
         })
 
         const rightLabel = document.createElement('span')
@@ -1216,12 +1279,19 @@ if (playPauseButton) {
     })
 }
 
-function resetHeroVoiceAndMix(panValues) {
+const PAN_PRESETS = {
+    choirStereo: (trackCount) => getOptimalVoicePanValues(trackCount, true),
+    fullMono: (trackCount) => new Array(trackCount).fill(0),
+    leaderStereo: (trackCount) => getOptimalVoicePanValues(trackCount),
+}
+
+// A preset resets the whole mix, so it also forgets the hero voice and any volumes and pans set by hand.
+function applyPanPreset(presetName) {
     heroTrackIndex = -1
-    saveSettings({ heroVoice: null })
     updateTrackVolumes(...getDefaultTrackVolumes())
-    updatePanningValues(...panValues)
+    updatePanningValues(...PAN_PRESETS[presetName](getExpectedTrackCount()))
     updateHeroPresetButtons()
+    saveSettings({ panPreset: presetName, heroVoice: null, voiceVolumes: {}, voicePans: {} })
 }
 
 function updateHeroPresetButtons() {
@@ -1612,7 +1682,8 @@ async function setupAudio() {
             mutedStates = new Array(trackCount).fill(false)
         }
 
-        if (gainNodes.length === 0) {
+        const isNewMix = gainNodes.length === 0
+        if (isNewMix) {
             if (!fadeGainNode) {
                 fadeGainNode = audioContext.createGain()
                 fadeGainNode.connect(audioContext.destination)
@@ -1633,7 +1704,9 @@ async function setupAudio() {
             }
         }
 
-        applySavedHeroVoice()
+        if (isNewMix) {
+            applySavedMix()
+        }
         updateTrackProgress()
         return true
     } catch (error) {
@@ -2105,6 +2178,7 @@ loopToggleButton.addEventListener('click', () => {
     // Read the position before the flag changes, because looping makes the playhead wrap.
     const position = isPlaying ? getCurrentPlayhead() : playhead
     isLooping = !isLooping
+    saveSettings({ loop: isLooping })
     updateLoopToggleButton()
     audioOutput.loop = !(getTrackDuration() > 0) || isLooping
     if (isPlaying) {
@@ -2126,17 +2200,9 @@ if (speedControl) {
     })
 }
 
-fullMonoButton.addEventListener('click', () => {
-    resetHeroVoiceAndMix(new Array(getExpectedTrackCount()).fill(0))
-})
-
-fullStereoButton.addEventListener('click', () => {
-    resetHeroVoiceAndMix(getOptimalVoicePanValues(getExpectedTrackCount(), true))
-})
-
-leaderStereoButton.addEventListener('click', () => {
-    resetHeroVoiceAndMix(getOptimalVoicePanValues(getExpectedTrackCount()))
-})
+fullMonoButton.addEventListener('click', () => applyPanPreset('fullMono'))
+fullStereoButton.addEventListener('click', () => applyPanPreset('choirStereo'))
+leaderStereoButton.addEventListener('click', () => applyPanPreset('leaderStereo'))
 
 backingVolumeSlider.addEventListener('input', () => {
     if (heroTrackIndex === -1) {
@@ -2144,7 +2210,8 @@ backingVolumeSlider.addEventListener('input', () => {
     }
 
     backingVolume = parseFloat(backingVolumeSlider.value)
-    saveSettings({ backingVolume })
+    // The backing level sets every voice's volume, replacing any set by hand.
+    saveSettings({ backingVolume, voiceVolumes: {} })
 
     const volumes = getHeroMixVolumes(heroTrackIndex)
     if (volumes) {
@@ -2152,8 +2219,8 @@ backingVolumeSlider.addEventListener('input', () => {
     }
 })
 
-// The speed and backing level come back when the page loads. The speed still returns to 1.0x when another song is
-// picked, as before; the hero voice is re-applied to each song that has it (see applySavedHeroVoice).
+// The speed, backing level and loop come back when the page loads. The speed still returns to 1.0x when another song
+// is picked, as before; the mix (hero voice, pan preset, per-voice settings) is re-applied to each song (applySavedMix).
 function restoreSavedSettings() {
     const saved = loadSavedSettings()
 
@@ -2166,6 +2233,11 @@ function restoreSavedSettings() {
             playbackSpeed = speed
             speedLabel.textContent = `${speed.toFixed(1)}x`
         }
+    }
+
+    if (saved.loop === true) {
+        isLooping = true
+        updateLoopToggleButton()
     }
 
     const savedBacking = parseFloat(saved.backingVolume)
