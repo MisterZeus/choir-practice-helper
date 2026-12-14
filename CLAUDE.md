@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A static, no-build web app (served via GitHub Pages) that helps choir singers practise their part by mixing per-voice audio tracks with adjustable volume, L/R panning, speed and looping. Everything lives in `index.html`, `style.css` and a single large `script.js` — no framework, no bundler, no `package.json`.
+
+## Commands
+
+- Run all tests (Node's built-in runner, no dependencies): `node --test tests/`
+- Run one file: `node --test tests/playback-speed.test.js`
+- Run one test by name: `node --test --test-name-pattern="<regex>" tests/`
+- Run the app locally: serve the repo root over HTTP (e.g. `python -m http.server`) — `fetch` of `songs/audio_paths.txt` fails from `file://`.
+
+There is no lint or build step.
+
+## Architecture
+
+**Song discovery.** The app does not list directories. It fetches `songs/audio_paths.txt`, a list of relative paths (one per line, Windows backslashes allowed). A song is a folder under `songs/`; its voices are the files in that folder with the chosen extension. **After adding/removing audio, regenerate `audio_paths.txt`** with `songs/DirToText.bat` (which also runs the AAC/Opus conversion scripts). Each song should have both `.opus` and `.aac` copies: iOS/Safari get `.aac`, everyone else `.opus` (`audioFileExtension` in `script.js`).
+
+**Voice ordering/panning.** `getVoiceOrder()` sorts tracks by filename keywords (soprano/sop, alto/alt, tenor/ten, bass/bas, top, mid, bottom, voice), and `getOptimalVoicePanValues()` spreads them evenly across the stereo field. New filename conventions may need a new keyword there.
+
+**Audio graph.** See `AUDIO_ARCHITECTURE.md` for the diagram. In short: one shared `AudioContext`; each voice is decoded to an `AudioBuffer` → per-voice `GainNode` (volume/mute) → `StereoPannerNode` → shared mix-fade `GainNode` (short ramps on stop/start to avoid clicks) → destination.
+
+- At 1.0x, one `AudioBufferSourceNode` per voice plays directly.
+- At other speeds, a main-thread **granular engine** schedules short overlapping grains (each with its own envelope gain) to change tempo without changing pitch.
+- Looping uses `loop = true` on direct sources, or a wrapping read position in the granular engine.
+
+**Media Session / background playback.** A hidden `<audio>` element plays a generated near-silent 30 Hz WAV (a Blob URL; pure silence is ignored by Firefox Android). It is *not* connected to the Web Audio graph. It exists only so mobile OSes show lock-screen controls and keep playback alive, and it is kept in step with the Web Audio playhead (play/pause/seek/rate). `AudioContext.currentTime` is the source of truth for the playhead.
+
+**Caching.** Compressed downloads (≤40 files) and decoded buffers (≤12 tracks) are cached per song with oldest-song eviction (`cacheSongAudio`).
+
+**State.** Selected song is in the URL (`?s=<folder name>`, via `history.replaceState`); other settings persist in `localStorage`.
+
+**Diagnostic URL flags** (for the ongoing phone-stuttering investigation at non-1.0x speeds; see README):
+
+- `grainProfile=1`: periodic granular profiling JSON in the console
+- `speedDiagnostic=rate`: bypass the granular engine; use `playbackRate` (pitch changes)
+- `silentTrackRate=fixed`: keep the hidden media element at 1x and loop it
+
+## Tests
+
+Tests load `script.js` into a `node:vm` context with hand-rolled fakes for `document`, `AudioContext`, `fetch`, etc. (each test file has its own `createApp()` harness). Top-level names in `script.js` are reached via `vm.runInContext('<expr>', app.context)`. So renaming top-level variables/functions or using new browser APIs at load time will usually need matching changes to the fakes. `content-security-policy.test.js` checks that the GoatCounter script's SRI hash in `index.html` is also allowed in the CSP `script-src`. Update both together.
+
+## Notes
+
+- `console-export-*.log` files in the root are local phone console captures (gitignored), and useful evidence for the stuttering investigation.
+- The audio is copyright Brighton Swing Choir. Only commit `.opus`/`.aac` audio (other formats are gitignored).
