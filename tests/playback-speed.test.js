@@ -95,6 +95,7 @@ function createApp(duration = 30, options = {}) {
             location: { search: options.search || '', href: `https://example.test/${options.search || ''}` },
             AudioContext: class {},
             OfflineAudioContext: options.OfflineAudioContext || class {},
+            Worker: options.Worker,
         },
         performance: options.performance || { now: () => 0 },
         navigator: { platform: '', userAgent: '', ...options.navigator },
@@ -696,7 +697,7 @@ test('changing speed during playback restarts at the current position and cancel
     assert.ok(oldGrains.length > 0)
     for (const grain of oldGrains) {
         const [time, position] = grain.startArgs
-        assert.ok(Math.abs(position - (2 + (time - 0.003 - 2.1) * 0.6)) < 1e-9)
+        assert.ok(Math.abs(position - (2 + (time - 2.1) * 0.6)) < 1e-9)
     }
     app.audio.currentTime = 4.1
     app.changeSpeed('1.4')
@@ -708,7 +709,7 @@ test('changing speed during playback restarts at the current position and cancel
     assert.ok(newGrains.length > 0)
     for (const grain of newGrains) {
         const [time, position] = grain.startArgs
-        assert.ok(Math.abs(position - (3.2 + (time - 0.003 - 4.15) * 1.4)) < 1e-9)
+        assert.ok(Math.abs(position - (3.2 + (time - 4.15) * 1.4)) < 1e-9)
     }
     app.changeSpeed('1')
     assert.ok(newGrains.every((source) => source.stops.length === 2 && source.stops[1] === undefined))
@@ -765,10 +766,10 @@ test('lighter grains stay overlapping and limit node creation across five tracks
         vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
     }
 
-    assert.ok(app.sources.length >= 750 && app.sources.length <= 950, `unexpected source count: ${app.sources.length}`)
+    assert.ok(app.sources.length >= 1050 && app.sources.length <= 1350, `unexpected source count: ${app.sources.length}`)
     for (let index = 0; index < app.sources.length; index += 5) {
         const [start, , duration] = app.sources[index].startArgs
-        assert.ok(Math.abs(duration - 0.16) < 1e-9)
+        assert.ok(Math.abs(duration - 0.12) < 1e-9)
         assert.ok(app.sources.slice(index, index + 5).every((source) => source.startArgs[0] === start))
         if (index > 0) {
             const previous = app.sources[index - 5].startArgs
@@ -865,11 +866,11 @@ for (const speed of [0.6, 0.8]) {
         app.audio.currentTime = 3
         vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
         const recovered = app.sources.slice(previousCount)
-        assert.ok(recovered.length > 0 && recovered.length <= 20, `unexpected source count: ${recovered.length}`)
+        assert.ok(recovered.length > 0 && recovered.length <= 40, `unexpected source count: ${recovered.length}`)
         for (let index = 0; index < recovered.length; index += 2) {
             const [time, position] = recovered[index].startArgs
             assert.ok(time >= 3)
-            assert.ok(Math.abs(position - (time - 0.003 - 0.05) * speed) < 1e-9)
+            assert.ok(Math.abs(position - (time - 0.05) * speed) < 1e-9)
             assert.deepEqual(recovered[index + 1].startArgs, recovered[index].startArgs)
         }
         assert.match(warnings[0][0], /fell behind/)
@@ -1131,4 +1132,132 @@ test('the loop setting and the last song picked are remembered', () => {
     // A song in the link wins over the saved one.
     const linked = createApp(30, { localStorage: storage, search: '?s=Accentuate' })
     assert.equal(vm.runInContext('songFolder', linked.context), 'Accentuate')
+})
+
+test('grains are longest at slow speeds and keep the 8/3 overlap that matches the 1.0x level', () => {
+    const app = createApp()
+    const grainAt = (speed) => vm.runInContext(`getGrainDurationSeconds(${speed})`, app.context)
+    assert.ok(Math.abs(grainAt(0.6) - 0.12) < 1e-9)
+    assert.ok(Math.abs(grainAt(0.5) - 0.12) < 1e-9)
+    assert.ok(Math.abs(grainAt(1.5) - 0.08) < 1e-9)
+    assert.ok(Math.abs(grainAt(2) - 0.08) < 1e-9)
+    assert.ok(grainAt(0.8) < 0.12 && grainAt(0.8) > grainAt(1.4))
+
+    app.changeSpeed('2')
+    app.context.startPlayback()
+    const engine = vm.runInContext('granularEngine', app.context)
+    assert.ok(Math.abs(engine.grainDuration - 0.08) < 1e-9)
+    assert.ok(Math.abs(engine.grainDuration / engine.grainPeriod - 8 / 3) < 1e-9)
+    assert.ok(app.sources.every((source) => Math.abs(source.startArgs[2] - 0.08) < 1e-9))
+})
+
+test('granular playback schedules 750 ms ahead and recovers far enough ahead of the audio thread', () => {
+    const app = createApp()
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+    const lastStart = () => app.sources.at(-1).startArgs[0]
+    assert.ok(lastStart() > 0.7 && lastStart() < 0.75, `last grain at ${lastStart()}`)
+
+    // Without a reported latency, the minimum lead applies.
+    app.audio.currentTime = 3
+    let previousCount = app.sources.length
+    vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+    assert.ok(Math.abs(app.sources[previousCount].startArgs[0] - 3.04) < 1e-9)
+
+    // A phone with a large render block gets twice its base latency.
+    app.audio.baseLatency = 0.05
+    app.audio.currentTime = 6
+    previousCount = app.sources.length
+    vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+    assert.ok(Math.abs(app.sources[previousCount].startArgs[0] - 6.1) < 1e-9)
+})
+
+test('the granular scheduler is woken by a worker timer, and falls back to page timers if the worker fails', () => {
+    const workers = []
+    class FakeWorker {
+        constructor(url) {
+            this.url = url
+            this.messages = []
+            this.terminated = false
+            workers.push(this)
+        }
+        postMessage(message) { this.messages.push(message) }
+        terminate() { this.terminated = true }
+    }
+    const app = createApp(30, { Worker: FakeWorker })
+    const pageTimers = []
+    vm.runInContext('setTimeout = (callback, delayMs) => { pageTimers.push({ callback, delayMs }); return pageTimers.length }', 
+        Object.assign(app.context, { pageTimers }))
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+
+    assert.equal(workers.length, 1)
+    const worker = workers[0]
+    assert.equal(worker.url, 'grain-timer-worker.js')
+    const firstTimer = worker.messages.at(-1)
+    assert.deepEqual({ type: firstTimer.type, delayMs: firstTimer.delayMs }, { type: 'set', delayMs: 25 })
+    assert.equal(pageTimers.length, 0)
+
+    // A tick from the worker runs the scheduler, which asks for the next tick.
+    const previousCount = app.sources.length
+    app.audio.currentTime = 0.5
+    worker.onmessage({ data: firstTimer.id })
+    assert.ok(app.sources.length > previousCount)
+    const secondTimer = worker.messages.at(-1)
+    assert.equal(secondTimer.type, 'set')
+    assert.notEqual(secondTimer.id, firstTimer.id)
+
+    // A stale tick for a timer that already fired does nothing.
+    const countAfterTick = app.sources.length
+    worker.onmessage({ data: firstTimer.id })
+    assert.equal(app.sources.length, countAfterTick)
+
+    // If the worker fails, the waiting tick moves to a page timer and later ticks stay there.
+    worker.onerror({ message: 'failed to load' })
+    assert.equal(worker.terminated, true)
+    assert.equal(pageTimers.length, 1)
+    assert.equal(pageTimers[0].delayMs, 0)
+    pageTimers[0].callback()
+    assert.equal(pageTimers.length, 2)
+    assert.equal(pageTimers[1].delayMs, 25)
+    assert.equal(workers.length, 1)
+
+    app.context.stopSourceNodes()
+    assert.equal(vm.runInContext('granularEngine.timer', app.context), null)
+})
+
+test('stopping granular playback clears its worker timer', () => {
+    const messages = []
+    class FakeWorker {
+        postMessage(message) { messages.push(message) }
+    }
+    const app = createApp(30, { Worker: FakeWorker })
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+    const timer = messages.at(-1)
+    app.context.stopSourceNodes()
+    assert.deepEqual({ ...messages.at(-1) }, { type: 'clear', id: timer.id })
+})
+
+test('the grain timer worker fires each timer once unless it is cleared', () => {
+    const posted = []
+    const timers = new Map()
+    let nextTimer = 1
+    const self = { postMessage: (id) => posted.push(id) }
+    const workerContext = vm.createContext({
+        self,
+        setTimeout: (callback, delayMs) => { timers.set(nextTimer, { callback, delayMs }); return nextTimer++ },
+        clearTimeout: (timer) => timers.delete(timer),
+        Map,
+    })
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'grain-timer-worker.js'), 'utf8'), workerContext)
+
+    self.onmessage({ data: { type: 'set', id: 7, delayMs: 25 } })
+    self.onmessage({ data: { type: 'set', id: 8, delayMs: 25 } })
+    self.onmessage({ data: { type: 'clear', id: 8 } })
+    assert.equal(timers.size, 1)
+    const [timer] = timers.values()
+    assert.equal(timer.delayMs, 25)
+    timer.callback()
+    assert.deepEqual(posted, [7])
 })
