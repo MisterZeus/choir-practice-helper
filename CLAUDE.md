@@ -27,17 +27,11 @@ There is no lint or build step. CI (`.github/workflows/test.yml`) runs the tests
 - At other speeds, a main-thread **granular engine** schedules short overlapping grains (each with its own envelope gain) to change tempo without changing pitch. Grain length depends on speed, and the grain spacing follows it at a fixed 8/3 overlap so the level matches 1.0x. Its scheduler ticks come from `grain-timer-worker.js` when a Worker can be started, and from `setTimeout` otherwise (as in the tests).
 - Looping uses `loop = true` on direct sources, or a wrapping read position in the granular engine.
 
-**Media Session / background playback.** A hidden `<audio>` element plays a generated near-silent 30 Hz WAV (a Blob URL; pure silence is ignored by Firefox Android). It is *not* connected to the Web Audio graph. It exists only so mobile OSes show lock-screen controls and keep playback alive, and it is kept in step with the Web Audio playhead (play/pause/seek/rate). `AudioContext.currentTime` is the source of truth for the playhead.
+**Media Session / background playback.** A hidden `<audio>` element plays a generated near-silent 30 Hz WAV (a Blob URL; pure silence is ignored by Firefox Android). It is *not* connected to the Web Audio graph. It exists only so mobile OSes show lock-screen controls and keep playback alive, and it follows play/pause only: it always plays at 1x and loops, free-running (setting its `playbackRate` to the song speed made Firefox Android stutter). The lock-screen position and speed come from `navigator.mediaSession.setPositionState`. `AudioContext.currentTime` is the source of truth for the playhead.
 
 **Caching.** Compressed downloads (≤40 files) and decoded buffers (≤12 tracks) are cached per song with oldest-song eviction (`cacheSongAudio`).
 
 **State.** Selected song is in the URL (`?s=<folder name>`, via `history.replaceState`), and the last song picked is saved for visits without `?s=`. Other settings persist in `localStorage` under one key (`saveSettings`/`loadSavedSettings`). Volume, mute and pan are saved per voice name (not per song), so they carry over to every song with that voice. `applySavedMix()` rebuilds a song's mix in layers: pan preset, then hero voice, then per-voice values, then mutes. A pan preset, the hero button or the backing slider clears the per-voice values it replaces.
-
-**Diagnostic URL flags** (for the ongoing phone-stuttering investigation at non-1.0x speeds; see README):
-
-- `grainProfile=1`: periodic granular profiling JSON in the console
-- `speedDiagnostic=rate`: bypass the granular engine; use `playbackRate` (pitch changes)
-- `silentTrackRate=fixed`: keep the hidden media element at 1x and loop it
 
 ## Tests
 
@@ -45,5 +39,5 @@ Tests load `script.js` into a `node:vm` context with hand-rolled fakes for `docu
 
 ## Notes
 
-- `console-export-*.log` files in the root are local phone console captures (gitignored), and useful evidence for the stuttering investigation.
+- `console-export-*.log` files in the root are local phone console captures (gitignored), and from the (resolved) phone-stuttering investigation.
 - The audio is copyright Brighton Swing Choir. Only commit `.opus`/`.aac` audio (other formats are gitignored).

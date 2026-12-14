@@ -8,6 +8,9 @@ const audioOutput = document.createElement('audio')
 audioOutput.id = 'audioOutput'
 audioOutput.preload = 'auto'
 audioOutput.playsInline = true
+// The silent media track always loops, so it never ends (and drops the media notification): at speeds below 1x
+// the song outlasts it. See loadSilentTrack.
+audioOutput.loop = true
 document.getElementById('audioOutputContainer').appendChild(audioOutput)
 const trackProgressContainer = document.getElementById('trackProgressContainer')
 const speedContainer = document.getElementById('speedContainer')
@@ -362,22 +365,16 @@ function getSharedAudioContext() {
 }
 
 // A silent <audio> track as long as the song makes mobile browsers show OS media controls and keep playing with the
-// screen locked. Web Audio stays the master clock (sample-accurate, tightly loaded); the silent track only follows it.
+// screen locked. Web Audio stays the master clock (sample-accurate, tightly loaded). The silent track always plays at
+// 1x and loops, free-running rather than following the playhead: changing its playbackRate to match the mixer made
+// Firefox Android time-stretch it, which caused audible stuttering at other speeds. The system controls get their
+// position from the Media Session position state instead.
 const SILENT_TRACK_SAMPLE_RATE = 8000
 // Firefox Android appears to create its media notification only for audible media, so the track holds a 30 Hz sine at
 // about -50 dBFS: far below what a phone speaker can reproduce, but not digital silence.
 const SILENT_TRACK_TONE_HZ = 30
 const SILENT_TRACK_TONE_AMPLITUDE = 100
 const SILENT_TRACK_PRIMER_SECONDS = 1
-const SILENT_TRACK_DRIFT_SECONDS = 0.25
-// Diagnostic (?silentTrackRate=fixed): the media element stays at 1x, so the browser never has to time-stretch it while
-// the mixer plays at another speed. It loops instead of following the playhead, and the system controls get their
-// position from the Media Session position state.
-const FIXED_SILENT_TRACK_RATE = new URLSearchParams(window.location.search).get('silentTrackRate') === 'fixed'
-
-if (FIXED_SILENT_TRACK_RATE) {
-    console.info('Silent track diagnostic enabled: the media element stays at 1x and is not kept in step with the playhead.')
-}
 
 let silentTrackUrl = null
 let silentTrackDuration = 0
@@ -427,8 +424,6 @@ function loadSilentTrack(songDuration) {
     const previousUrl = silentTrackUrl
     silentTrackUrl = URL.createObjectURL(createSilentWavBlob(target))
     silentTrackDuration = target
-    // Loop the primer so it never ends, and drops the media notification, while the song is still loading.
-    audioOutput.loop = FIXED_SILENT_TRACK_RATE || !(songDuration > 0) || isLooping
     audioOutput.src = silentTrackUrl
     if (previousUrl) {
         URL.revokeObjectURL(previousUrl)
@@ -445,35 +440,6 @@ function clearSilentTrack() {
     silentTrackDuration = 0
     audioOutput.removeAttribute('src')
     audioOutput.load()
-}
-
-function syncSilentTrack(position = getCurrentPlayhead()) {
-    const songDuration = getTrackDuration()
-    if (!silentTrackUrl || !(songDuration > 0) || silentTrackDuration !== songDuration) {
-        return
-    }
-    try {
-        if (FIXED_SILENT_TRACK_RATE) {
-            // The element free-runs, so it must keep looping: at speeds below 1x the song outlasts the silent track.
-            if (audioOutput.playbackRate !== 1) {
-                audioOutput.playbackRate = 1
-            }
-            if (!audioOutput.loop) {
-                audioOutput.loop = true
-            }
-            return
-        }
-        // Avoid redundant writes: touching playbackRate or currentTime right after play() can disturb the media notification.
-        const target = Math.min(position, songDuration)
-        if (audioOutput.playbackRate !== activePlaybackSpeed) {
-            audioOutput.playbackRate = activePlaybackSpeed
-        }
-        if (!(Math.abs(audioOutput.currentTime - target) <= 0.05)) {
-            audioOutput.currentTime = target
-        }
-    } catch (error) {
-        console.warn('Unable to synchronize the silent media track.', error)
-    }
 }
 
 let decodingAudioContext
@@ -1028,13 +994,6 @@ const GRAIN_SCHEDULE_INTERVAL_MS = 25
 const GRAIN_MIN_RECOVERY_LEAD_MS = 40
 const GRAIN_DIAGNOSTIC_INTERVAL_MS = 10000
 const GRAIN_WARNING_INTERVAL_MS = 5000
-const GRAIN_PROFILE_ENABLED = new URLSearchParams(window.location.search).get('grainProfile') === '1'
-const DIRECT_SPEED_DIAGNOSTIC = new URLSearchParams(window.location.search).get('speedDiagnostic') === 'rate'
-
-if (DIRECT_SPEED_DIAGNOSTIC) {
-    console.info('Speed diagnostic enabled: direct playback changes pitch.')
-}
-
 const GRAIN_ENVELOPE_STEPS = 32
 const GRAIN_ENVELOPE_CURVE = Float32Array.from(
     { length: GRAIN_ENVELOPE_STEPS },
@@ -1114,15 +1073,6 @@ const grainTimer = {
     },
 }
 
-function recordGrainTiming(profile, name, startedAt) {
-    const elapsed = performance.now() - startedAt
-    const timing = profile.timings[name] || { calls: 0, totalMs: 0, maxMs: 0 }
-    timing.calls += 1
-    timing.totalMs += elapsed
-    timing.maxMs = Math.max(timing.maxMs, elapsed)
-    profile.timings[name] = timing
-}
-
 class GranularEngine {
     constructor(audioContext) {
         this.audioContext = audioContext
@@ -1139,7 +1089,6 @@ class GranularEngine {
 
     start(startPlayhead, speed, startContextTime) {
         this.stop()
-        const startedAt = GRAIN_PROFILE_ENABLED ? performance.now() : 0
         this.startPlayhead = startPlayhead
         this.speed = speed
         this.grainDuration = getGrainDurationSeconds(speed)
@@ -1152,19 +1101,6 @@ class GranularEngine {
             maxLateness: 0,
             nextReport: startContextTime + GRAIN_DIAGNOSTIC_INTERVAL_MS / 1000,
             nextWarning: 0,
-            profile: GRAIN_PROFILE_ENABLED ? {
-                timings: {},
-                branches: {
-                    schedulerCalls: 0, lateBatches: 0, warnings: 0, reports: 0, endOfTrack: 0,
-                    grains: 0, missingGain: 0, pastBufferEnd: 0, shortenedGrains: 0,
-                    sourcesStarted: 0, lateSources: 0, sourcesEnded: 0, sourcesStopped: 0,
-                    nonRunningContext: 0,
-                },
-                maxActiveSources: 0,
-                minSourceLeadMs: null,
-                maxTimerDelayMs: 0,
-                nextTimerDue: null,
-            } : null,
         }
         console.debug('Granular playback started', {
             speed, startPlayhead, tracks: trackBuffers.length,
@@ -1177,15 +1113,10 @@ class GranularEngine {
             workerTimer: Boolean(grainTimer.getWorker()),
         })
         this.scheduleAheadLoop()
-        if (this.diagnostics.profile) {
-            recordGrainTiming(this.diagnostics.profile, 'start', startedAt)
-        }
     }
 
     // Stops the grains at the given context time (so a fade can finish), or immediately when no time is given.
     stop(when) {
-        const profile = this.diagnostics && this.diagnostics.profile
-        const startedAt = profile ? performance.now() : 0
         grainTimer.clear(this.timer)
         this.timer = null
         this.sources.forEach((source) => {
@@ -1194,14 +1125,9 @@ class GranularEngine {
             } else {
                 source.stop()
             }
-            if (profile) { profile.branches.sourcesStopped += 1 }
         })
         this.sources.clear()
         if (this.diagnostics) {
-            if (profile) {
-                recordGrainTiming(profile, 'stop', startedAt)
-                this.reportProfile('stop')
-            }
             console.debug('Granular playback stopped', {
                 speed: this.speed,
                 grains: this.diagnostics.grains,
@@ -1212,44 +1138,16 @@ class GranularEngine {
         }
     }
 
-    reportProfile(reason) {
-        const profile = this.diagnostics.profile
-        console.info('Granular profile', JSON.stringify({
-            reason, speed: this.speed, tracks: trackBuffers.length,
-            audioTime: this.audioContext.currentTime, contextState: this.audioContext.state,
-            visibility: document.visibilityState,
-            sampleRate: this.audioContext.sampleRate,
-            baseLatency: this.audioContext.baseLatency, outputLatency: this.audioContext.outputLatency,
-            activeSources: this.sources.size,
-            timings: profile.timings, branches: profile.branches,
-            maxActiveSources: profile.maxActiveSources,
-            minSourceLeadMs: profile.minSourceLeadMs,
-            maxTimerDelayMs: profile.maxTimerDelayMs,
-        }))
-    }
-
     scheduleAheadLoop = () => {
         const diagnostics = this.diagnostics
-        const profile = diagnostics.profile
-        const startedAt = profile ? performance.now() : 0
-        if (profile) {
-            profile.branches.schedulerCalls += 1
-            if (this.audioContext.state !== 'running') { profile.branches.nonRunningContext += 1 }
-            if (profile.nextTimerDue !== null) {
-                profile.maxTimerDelayMs = Math.max(profile.maxTimerDelayMs, startedAt - profile.nextTimerDue)
-                profile.nextTimerDue = null
-            }
-        }
         const duration = getTrackDuration()
         const now = this.audioContext.currentTime
 
         if (this.nextGrainTime < now) {
-            if (profile) { profile.branches.lateBatches += 1 }
             const lateness = now - this.nextGrainTime
             diagnostics.lateBatches += 1
             diagnostics.maxLateness = Math.max(diagnostics.maxLateness, lateness)
             if (now >= diagnostics.nextWarning) {
-                if (profile) { profile.branches.warnings += 1 }
                 console.warn('Granular scheduler fell behind; skipping stale grains', {
                     speed: this.speed,
                     latenessSeconds: lateness,
@@ -1263,10 +1161,6 @@ class GranularEngine {
         }
 
         if (now >= diagnostics.nextReport) {
-            if (profile) {
-                profile.branches.reports += 1
-                this.reportProfile('periodic')
-            }
             console.debug('Granular scheduler status', {
                 speed: this.speed,
                 grains: diagnostics.grains,
@@ -1282,10 +1176,6 @@ class GranularEngine {
             const elapsedPosition = this.startPlayhead + (this.nextGrainTime - this.startContextTime) * this.speed
 
             if (duration > 0 && !isLooping && elapsedPosition >= duration) {
-                if (profile) {
-                    profile.branches.endOfTrack += 1
-                    recordGrainTiming(profile, 'scheduleAheadLoop', startedAt)
-                }
                 this.timer = null
                 return
             }
@@ -1297,69 +1187,34 @@ class GranularEngine {
             this.nextGrainTime += this.grainPeriod * (1 + (Math.random() - 0.5) * GRAIN_PERIOD_JITTER_RATIO)
         }
 
-        if (profile) {
-            recordGrainTiming(profile, 'scheduleAheadLoop', startedAt)
-            profile.nextTimerDue = performance.now() + GRAIN_SCHEDULE_INTERVAL_MS
-        }
         this.timer = grainTimer.set(this.scheduleAheadLoop, GRAIN_SCHEDULE_INTERVAL_MS)
     }
 
     scheduleGrain(grainTime, bufferPosition) {
-        const profile = this.diagnostics.profile
-        const startedAt = profile ? performance.now() : 0
-        if (profile) { profile.branches.grains += 1 }
         const jitteredPosition = Math.max(0, bufferPosition + (Math.random() - 0.5) * (GRAIN_POSITION_JITTER_MS / 1000))
 
         trackBuffers.forEach((buffer, index) => {
             const gainNode = gainNodes[index]
             if (!gainNode || jitteredPosition >= buffer.duration) {
-                if (profile) {
-                    if (!gainNode) { profile.branches.missingGain += 1 }
-                    else { profile.branches.pastBufferEnd += 1 }
-                }
                 return
             }
 
             const grainDuration = Math.min(this.grainDuration, buffer.duration - jitteredPosition)
-            if (profile && grainDuration < this.grainDuration) { profile.branches.shortenedGrains += 1 }
 
-            const envelopeStartedAt = profile ? performance.now() : 0
             const envelope = this.audioContext.createGain()
             envelope.connect(gainNode)
             envelope.gain.setValueCurveAtTime(GRAIN_ENVELOPE_CURVE, grainTime, grainDuration)
-            if (profile) { recordGrainTiming(profile, 'envelopeSetup', envelopeStartedAt) }
 
-            const sourceStartedAt = profile ? performance.now() : 0
             const source = this.audioContext.createBufferSource()
             source.buffer = buffer
             source.connect(envelope)
             this.sources.add(source)
             source.onended = () => {
-                if (profile) {
-                    const endedAt = performance.now()
-                    profile.branches.sourcesEnded += 1
-                    this.sources.delete(source)
-                    recordGrainTiming(profile, 'sourceEnded', endedAt)
-                } else {
-                    this.sources.delete(source)
-                }
+                this.sources.delete(source)
             }
-            if (profile) { recordGrainTiming(profile, 'sourceSetup', sourceStartedAt) }
-            if (profile) {
-                const leadMs = (grainTime - this.audioContext.currentTime) * 1000
-                profile.minSourceLeadMs = profile.minSourceLeadMs === null ? leadMs : Math.min(profile.minSourceLeadMs, leadMs)
-                if (leadMs < 0) { profile.branches.lateSources += 1 }
-                profile.maxActiveSources = Math.max(profile.maxActiveSources, this.sources.size)
-            }
-            const schedulingStartedAt = profile ? performance.now() : 0
             source.start(grainTime, jitteredPosition, grainDuration)
             source.stop(grainTime + grainDuration + 0.01)
-            if (profile) {
-                profile.branches.sourcesStarted += 1
-                recordGrainTiming(profile, 'sourceStartAndStop', schedulingStartedAt)
-            }
         })
-        if (profile) { recordGrainTiming(profile, 'scheduleGrain', startedAt) }
     }
 }
 
@@ -1582,15 +1437,6 @@ audioOutput.addEventListener('pause', () => {
         playbackRequestId += 1
     } else if (isPlaying) {
         pausePlayback()
-    }
-})
-
-audioOutput.addEventListener('timeupdate', () => {
-    if (isPlaying && !isSeeking && !isStartingPlayback) {
-        const currentPlayhead = getCurrentPlayhead()
-        if (Math.abs(audioOutput.currentTime - currentPlayhead) > SILENT_TRACK_DRIFT_SECONDS) {
-            syncSilentTrack(currentPlayhead)
-        }
     }
 })
 
@@ -1936,14 +1782,13 @@ function startPlayback() {
         const when = playbackStartedAt
         fadeInMix(when)
 
-        if (DIRECT_SPEED_DIAGNOSTIC || Math.abs(activePlaybackSpeed - 1) < 0.001) {
+        if (Math.abs(activePlaybackSpeed - 1) < 0.001) {
             sourceNodes = []
             trackBuffers.forEach((buffer, index) => {
                 const source = audioContext.createBufferSource()
                 source.buffer = buffer
                 // A looping source restarts at the sample, with no gap, unlike restarting from the progress timer.
                 source.loop = isLooping
-                if (DIRECT_SPEED_DIAGNOSTIC) { source.playbackRate.value = activePlaybackSpeed }
                 source.connect(gainNodes[index])
                 source.start(when, playhead)
                 sourceNodes.push(source)
@@ -1954,8 +1799,6 @@ function startPlayback() {
             }
             granularEngine.start(playhead, activePlaybackSpeed, when)
         }
-
-        syncSilentTrack(playhead)
 
         isPlaying = true
         isPaused = false
@@ -2287,7 +2130,6 @@ loopToggleButton.addEventListener('click', () => {
     isLooping = !isLooping
     saveSettings({ loop: isLooping })
     updateLoopToggleButton()
-    audioOutput.loop = !(getTrackDuration() > 0) || isLooping
     if (isPlaying) {
         // The running sources were started with the old setting, so restart them at the same position.
         playhead = position

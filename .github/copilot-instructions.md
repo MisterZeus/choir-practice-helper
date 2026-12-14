@@ -10,7 +10,7 @@ This is a static, no-build choir practice web app served by GitHub Pages. It loa
 - `style.css`: all presentation.
 - `script.js`: application state, audio loading, Web Audio graph, playback, mix settings, caching, and Media Session integration.
 - `AUDIO_ARCHITECTURE.md`: expected Web Audio and media-session architecture.
-- `README.md`: user setup, browser behavior, and stuttering diagnostics.
+- `README.md`: user setup, browser behavior, and the stuttering investigation notes.
 - `songs/audio_paths.txt`: authoritative discovered audio-file list. The app does not scan directories.
 - `tests/*.test.js`: Node built-in tests that load `script.js` in a `vm` context with browser fakes.
 - `.github/workflows/test.yml`: Node 22 CI; the required status check is named `test`.
@@ -24,20 +24,16 @@ This is a static, no-build choir practice web app served by GitHub Pages. It loa
 - Only `.opus` and `.aac` audio belong in source control. The repository ignores other source audio formats.
 - Update `getVoiceOrder()` and `getOptimalVoicePanValues()` together when adding a voice naming convention or changing pan behavior.
 - The hidden near-silent 30 Hz `<audio>` element is separate from the Web Audio mixer. It exists for mobile Media Session/background behavior; do not connect it to the Web Audio graph.
-- Treat `AudioContext.currentTime` as the source of truth for the Web Audio playhead. Keep the silent media element synchronized.
+- Treat `AudioContext.currentTime` as the source of truth for the Web Audio playhead. The silent media element always plays at 1x and loops; do not set its `playbackRate` or seek it (time-stretching it caused stuttering on Firefox Android). Lock-screen position comes from `setPositionState`.
 
 ## Playback architecture
 
 - Each voice is fetched, decoded, and held as an `AudioBuffer`, then routed through a per-voice gain, stereo panner, and shared mix-fade gain before the destination.
-- At 1.0x (and in the direct-rate diagnostic), playback uses one `AudioBufferSourceNode` per voice.
+- At 1.0x, playback uses one `AudioBufferSourceNode` per voice.
 - At other speeds, the default granular engine schedules overlapping, jittered grains to preserve pitch. Its timing and node creation are sensitive, so avoid unrelated timing or graph changes.
 - Mixing a pause, seek, restart, or loop transition should keep the short mix fade behavior so it does not introduce clicks.
 - The URL song parameter and local settings are user-facing state:
   - `?s=<folder>` selects a song.
-  - `grainProfile=1` enables granular profiling.
-  - `speedDiagnostic=rate` changes pitch with speed for A/B diagnosis only.
-  - `silentTrackRate=fixed` keeps the silent track at 1x for A/B diagnosis only.
-- Do not silently remove diagnostic flags or change their behavior.
 
 ## State and caching
 
