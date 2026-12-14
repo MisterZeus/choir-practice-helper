@@ -9,3 +9,4 @@
 !*.opus
 !*.aac
 console-export-*.log
+*.patch
