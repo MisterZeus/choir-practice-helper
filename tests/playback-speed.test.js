@@ -51,13 +51,27 @@ function createApp(duration = 30, options = {}) {
     const sources = []
     const streamDestination = { stream: {} }
     const connections = []
+    const gainConnections = []
     const audio = {
         currentTime: 0,
         state: 'running',
         destination: {},
         createMediaStreamDestination: options.noStream ? undefined : () => streamDestination,
         createGain() {
-            return { connect(node) { return node }, gain: { setValueCurveAtTime() {} } }
+            const node = {
+                connect(target) {
+                    gainConnections.push([node, target])
+                    return target
+                },
+                gain: {
+                    value: 1,
+                    setValueCurveAtTime() {},
+                    cancelScheduledValues() {},
+                    setValueAtTime() {},
+                    linearRampToValueAtTime() {},
+                },
+            }
+            return node
         },
         createStereoPanner() {
             return { pan: { value: 0 }, connect(node) { connections.push(node) } }
@@ -109,9 +123,11 @@ function createApp(duration = 30, options = {}) {
     const changeSpeed = (value) => {
         const slider = elements.get('speedControl')
         slider.value = value
+        // The audio follows the slider when it is released, which fires `change` after the last `input`.
         slider.listeners.input({ target: slider })
+        slider.listeners.change({ target: slider })
     }
-    return { context, audio, sources, elements, changeSpeed, streamDestination, connections }
+    return { context, audio, sources, elements, changeSpeed, streamDestination, connections, gainConnections }
 }
 
 test('speed labels use one decimal place for integer speeds', () => {
@@ -124,7 +140,7 @@ test('speed labels use one decimal place for integer speeds', () => {
     assert.equal(app.elements.get('speedLabel').textContent, '2.0x')
 })
 
-test('loop button repeats the playing song from the start', () => {
+test('loop button repeats the playing song without stopping or restarting the audio', () => {
     const app = createApp(10)
     const loopButton = app.elements.get('loopToggle')
 
@@ -135,18 +151,116 @@ test('loop button repeats the playing song from the start', () => {
     assert.equal(app.elements.get('audioOutput').loop, true)
 
     app.context.startPlayback()
+    assert.equal(app.sources.length, 1)
+    assert.equal(app.sources[0].loop, true)
     const previousSourceCount = app.sources.length
-    app.audio.currentTime = 10.05
+
+    // The source loops by itself, so passing the end of the song neither restarts nor stops anything.
+    app.audio.currentTime = 12.05
     app.context.updateTrackProgress()
-
     assert.equal(vm.runInContext('isPlaying', app.context), true)
-    assert.equal(vm.runInContext('playhead', app.context), 0)
-    assert.ok(app.sources.length > previousSourceCount)
+    assert.equal(app.sources.length, previousSourceCount)
+    assert.deepEqual(app.sources[0].stops, [])
+    assert.ok(Math.abs(vm.runInContext('getCurrentPlayhead()', app.context) - 2) < 1e-9)
 
+    // Turning the loop off restarts the sources at the same wrapped position, and they no longer loop.
     loopButton.listeners.click()
     assert.equal(loopButton.textContent, '🔁')
     assert.equal(loopButton.attributes['aria-pressed'], 'false')
     assert.equal(app.elements.get('audioOutput').loop, false)
+    assert.deepEqual(app.sources[0].stops, [0])
+    assert.equal(app.sources.length, previousSourceCount + 1)
+    assert.equal(app.sources.at(-1).loop, false)
+    assert.ok(Math.abs(app.sources.at(-1).startArgs[1] - 2) < 1e-9)
+    assert.equal(vm.runInContext('isPlaying', app.context), true)
+})
+
+test('granular grains wrap around the end of the song while looping', () => {
+    const app = createApp(1)
+    app.elements.get('loopToggle').listeners.click()
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+    const previousCount = app.sources.length
+
+    // The 1 s song ends after about 1.7 s of audio time at 0.6x; keep scheduling well past that.
+    for (let tick = 1; tick <= 120; tick++) {
+        app.audio.currentTime = tick * 0.025
+        vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
+    }
+    const wrapped = app.sources.slice(previousCount)
+    assert.ok(wrapped.length > 0)
+    assert.ok(app.sources.at(-1).startArgs[0] > 2, 'grains must keep coming after the end of the song')
+    assert.ok(app.sources.every((source) => source.startArgs[1] >= 0 && source.startArgs[1] < 1))
+    assert.notEqual(vm.runInContext('granularEngine.timer', app.context), null)
+    assert.ok(Math.abs(vm.runInContext('getCurrentPlayhead()', app.context) - ((3 - 0.05) * 0.6) % 1) < 1e-9)
+})
+
+test('dragging the speed slider only previews the speed until it is released', () => {
+    const app = createApp()
+    app.context.startPlayback()
+    const slider = app.elements.get('speedControl')
+    const sourceCount = app.sources.length
+
+    for (const value of ['0.8', '0.6', '1.4']) {
+        slider.value = value
+        slider.listeners.input({ target: slider })
+        assert.equal(app.elements.get('speedLabel').textContent, `${Number(value).toFixed(1)}x`)
+    }
+    assert.equal(vm.runInContext('activePlaybackSpeed', app.context), 1)
+    assert.equal(app.sources.length, sourceCount)
+
+    slider.listeners.change({ target: slider })
+    assert.equal(vm.runInContext('activePlaybackSpeed', app.context), 1.4)
+    assert.ok(app.sources.length > sourceCount)
+})
+
+test('pausing fades the mix out before stopping the sources, and starting fades it back in', async () => {
+    const app = createApp()
+    const events = []
+    const createGain = app.audio.createGain
+    app.audio.createGain = () => {
+        const node = createGain()
+        node.gain.cancelScheduledValues = (time) => events.push(['cancel', time])
+        node.gain.setValueAtTime = (value, time) => events.push(['set', value, time])
+        node.gain.linearRampToValueAtTime = (value, time) => events.push(['ramp', value, time])
+        return node
+    }
+    const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`)
+    vm.runInContext('gainNodes = []', app.context)
+    await app.context.setupAudio()
+
+    app.context.startPlayback()
+    // Starting first stops whatever was playing (a no-op fade here), then fades the new sources in.
+    const fadeIn = events.slice(-3)
+    assert.deepEqual(fadeIn.map(([kind]) => kind), ['cancel', 'set', 'ramp'])
+    close(fadeIn[0][1], 0.05)
+    assert.equal(fadeIn[1][1], 0)
+    close(fadeIn[1][2], 0.05)
+    assert.equal(fadeIn[2][1], 1)
+    close(fadeIn[2][2], 0.06)
+
+    events.length = 0
+    app.audio.currentTime = 1
+    app.context.stop()
+    assert.deepEqual(events.map(([kind]) => kind), ['cancel', 'set', 'ramp'])
+    close(events[0][1], 1)
+    close(events[1][2], 1)
+    assert.equal(events[2][1], 0)
+    close(events[2][2], 1.015)
+    assert.equal(app.sources[0].stops.length, 1)
+    close(app.sources[0].stops[0], 1.02)
+
+    // Granular grains are stopped at the same moment, once the fade has finished.
+    app.changeSpeed('0.6')
+    app.context.startPlayback()
+    const grains = app.sources.slice(1)
+    assert.ok(grains.length > 0)
+    app.audio.currentTime = 2
+    app.context.stopSourceNodes()
+    assert.ok(grains.every((grain) => grain.stops.length === 2))
+    for (const grain of grains) {
+        close(grain.stops[1], 2.02)
+    }
 })
 
 test('changing speed while paused applies it when playback starts', () => {
@@ -223,7 +337,12 @@ test('plays the mixer directly and keeps a silent media element in step with it'
     vm.runInContext('gainNodes = []', app.context)
     await app.context.setupAudio()
     const output = app.elements.get('audioOutput')
-    assert.deepEqual(app.connections, [app.audio.destination])
+    // The panner feeds the shared mix-fade node, which is the only thing connected to the destination.
+    assert.equal(app.connections.length, 1)
+    const mixFade = app.connections[0]
+    const toDestination = app.gainConnections.filter(([, target]) => target === app.audio.destination)
+    assert.equal(toDestination.length, 1)
+    assert.equal(toDestination[0][0], mixFade)
 
     await app.context.playPause()
     assert.equal(output.paused, false)

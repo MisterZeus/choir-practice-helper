@@ -834,6 +834,51 @@ let activePlaybackSpeed = 1.0
 let granularEngine = null
 let wakeLock = null
 
+// Stopping sources mid-waveform is heard as a click, so the mix passes through one more GainNode that ramps down before
+// pausing, seeking and restarting stop the sources, and ramps back up whenever playback starts.
+const FADE_OUT_SECONDS = 0.015
+const FADE_IN_SECONDS = 0.01
+const FADE_STOP_MARGIN_SECONDS = 0.005
+let fadeGainNode = null
+
+// Ramps the mix up from silence over the first moments of a start at the given context time.
+function fadeInMix(when) {
+    if (!fadeGainNode) {
+        return
+    }
+
+    try {
+        const gain = fadeGainNode.gain
+        // Keep the fade-out of the sources being replaced; only drop events at or after the new start.
+        gain.cancelScheduledValues(when)
+        gain.setValueAtTime(0, when)
+        gain.linearRampToValueAtTime(1, when + FADE_IN_SECONDS)
+    } catch (error) {
+        console.warn('Unable to fade the mix in.', error)
+    }
+}
+
+// Ramps the mix down to silence. Returns the context time at which the sources can be stopped, or 0 when there is no
+// fade (the sources should then be stopped immediately).
+function fadeOutMix() {
+    if (!fadeGainNode || !audioContext) {
+        return 0
+    }
+
+    try {
+        const now = audioContext.currentTime
+        const gain = fadeGainNode.gain
+        gain.cancelScheduledValues(now)
+        // A ramp starts from the previous event, so anchor it at the current level.
+        gain.setValueAtTime(gain.value, now)
+        gain.linearRampToValueAtTime(0, now + FADE_OUT_SECONDS)
+        return now + FADE_OUT_SECONDS + FADE_STOP_MARGIN_SECONDS
+    } catch (error) {
+        console.warn('Unable to fade the mix out.', error)
+        return 0
+    }
+}
+
 // Granular time-stretch: replays short overlapping grains at a scaled read-speed so pitch stays constant while tempo changes.
 // A *fixed* grain period always beats with sustained vocal harmonics (audible as warbling), no matter how short it is,
 // so on top of a high overlap ratio and a smooth Hann window, we randomize both the grain period and the read
@@ -923,13 +968,18 @@ class GranularEngine {
         }
     }
 
-    stop() {
+    // Stops the grains at the given context time (so a fade can finish), or immediately when no time is given.
+    stop(when) {
         const profile = this.diagnostics && this.diagnostics.profile
         const startedAt = profile ? performance.now() : 0
         clearTimeout(this.timer)
         this.timer = null
         this.sources.forEach((source) => {
-            source.stop()
+            if (when) {
+                source.stop(when)
+            } else {
+                source.stop()
+            }
             if (profile) { profile.branches.sourcesStopped += 1 }
         })
         this.sources.clear()
@@ -1015,9 +1065,9 @@ class GranularEngine {
         }
 
         while (this.nextGrainTime < now + GRAIN_SCHEDULE_LOOKAHEAD_MS / 1000) {
-            const bufferPosition = this.startPlayhead + (this.nextGrainTime - this.startContextTime) * this.speed
+            const elapsedPosition = this.startPlayhead + (this.nextGrainTime - this.startContextTime) * this.speed
 
-            if (duration > 0 && bufferPosition >= duration) {
+            if (duration > 0 && !isLooping && elapsedPosition >= duration) {
                 if (profile) {
                     profile.branches.endOfTrack += 1
                     recordGrainTiming(profile, 'scheduleAheadLoop', startedAt)
@@ -1026,6 +1076,8 @@ class GranularEngine {
                 return
             }
 
+            // When looping, the grains keep coming and read the song again from its start.
+            const bufferPosition = duration > 0 && isLooping ? elapsedPosition % duration : elapsedPosition
             this.scheduleGrain(this.nextGrainTime, bufferPosition)
             diagnostics.grains += 1
             this.nextGrainTime += GRAIN_PERIOD_MS / 1000 * (1 + (Math.random() - 0.5) * GRAIN_PERIOD_JITTER_RATIO)
@@ -1523,6 +1575,11 @@ async function setupAudio() {
         }
 
         if (gainNodes.length === 0) {
+            if (!fadeGainNode) {
+                fadeGainNode = audioContext.createGain()
+                fadeGainNode.connect(audioContext.destination)
+            }
+
             for (let index = 0; index < trackCount; index += 1) {
                 const gainNode = audioContext.createGain()
                 gainNode.gain.value = trackVolumeValues[index]
@@ -1531,7 +1588,7 @@ async function setupAudio() {
                 const panSlider = panningSliders[index]
                 panner.pan.value = panSlider ? parseFloat(panSlider.value) : 0
 
-                gainNode.connect(panner).connect(audioContext.destination)
+                gainNode.connect(panner).connect(fadeGainNode)
 
                 gainNodes[index] = gainNode
                 panners[index] = panner
@@ -1658,12 +1715,15 @@ function startPlayback() {
         activePlaybackSpeed = playbackSpeed
         playbackStartedAt = audioContext.currentTime + 0.05
         const when = playbackStartedAt
+        fadeInMix(when)
 
         if (DIRECT_SPEED_DIAGNOSTIC || Math.abs(activePlaybackSpeed - 1) < 0.001) {
             sourceNodes = []
             trackBuffers.forEach((buffer, index) => {
                 const source = audioContext.createBufferSource()
                 source.buffer = buffer
+                // A looping source restarts at the sample, with no gap, unlike restarting from the progress timer.
+                source.loop = isLooping
                 if (DIRECT_SPEED_DIAGNOSTIC) { source.playbackRate.value = activePlaybackSpeed }
                 source.connect(gainNodes[index])
                 source.start(when, playhead)
@@ -1723,22 +1783,26 @@ function pausePlayback(keepOutputPlaying = false) {
 
 function stopSourceNodes() {
     try {
+        // With a fade, the sources keep playing for a few milliseconds while the mix ramps down.
+        const stopTime = fadeOutMix()
         sourceNodes.forEach((source) => {
             try {
-                source.stop(0)
+                source.stop(stopTime)
             } catch (error) {
                 // Ignore sources that have already finished.
             }
-            try {
-                source.disconnect()
-            } catch (error) {
-                // Ignore disconnect errors.
+            if (!stopTime) {
+                try {
+                    source.disconnect()
+                } catch (error) {
+                    // Ignore disconnect errors.
+                }
             }
         })
         sourceNodes = []
 
         if (granularEngine) {
-            granularEngine.stop()
+            granularEngine.stop(stopTime || undefined)
         }
     } catch (error) {
         console.error('Error during stopSourceNodes', error)
@@ -1758,9 +1822,19 @@ function getCurrentPlayhead() {
         if (!isPlaying || !audioContext) {
             return playhead
         }
-        return playhead + Math.max(0, audioContext.currentTime - playbackStartedAt) * activePlaybackSpeed
+        const position = playhead + Math.max(0, audioContext.currentTime - playbackStartedAt) * activePlaybackSpeed
+        const duration = getTrackDuration()
+        // While looping the audio wraps around by itself, so the playhead wraps with it.
+        return isLooping && duration > 0 ? position % duration : position
     } catch (error) {
         console.error('Error during getCurrentPlayhead', error)
+    }
+}
+
+function showSpeedLabel(value) {
+    const speed = parseFloat(value)
+    if (!isNaN(speed) && speedLabel) {
+        speedLabel.textContent = `${speed.toFixed(1)}x`
     }
 }
 
@@ -1776,9 +1850,7 @@ function changeSpeed(value) {
         }
 
         playbackSpeed = speed
-        if (speedLabel) {
-            speedLabel.textContent = `${speed.toFixed(1)}x`
-        }
+        showSpeedLabel(speed)
 
         if (isPlaying) {
             startPlayback()
@@ -1983,14 +2055,26 @@ function updateLoopToggleButton() {
 }
 
 loopToggleButton.addEventListener('click', () => {
+    // Read the position before the flag changes, because looping makes the playhead wrap.
+    const position = isPlaying ? getCurrentPlayhead() : playhead
     isLooping = !isLooping
     updateLoopToggleButton()
     audioOutput.loop = !(getTrackDuration() > 0) || isLooping
+    if (isPlaying) {
+        // The running sources were started with the old setting, so restart them at the same position.
+        playhead = position
+        startPlayback()
+    }
 })
 updateLoopToggleButton()
 
 if (speedControl) {
+    // Dragging only previews the speed. Playback restarts once, when the slider is released (or a key press lands),
+    // instead of at every step the slider crosses.
     speedControl.addEventListener('input', (event) => {
+        showSpeedLabel(event.target.value)
+    })
+    speedControl.addEventListener('change', (event) => {
         changeSpeed(event.target.value)
     })
 }
