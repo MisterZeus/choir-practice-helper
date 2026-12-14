@@ -31,7 +31,7 @@ There is no lint or build step.
 
 **Caching.** Compressed downloads (≤40 files) and decoded buffers (≤12 tracks) are cached per song with oldest-song eviction (`cacheSongAudio`).
 
-**State.** Selected song is in the URL (`?s=<folder name>`, via `history.replaceState`); other settings persist in `localStorage`.
+**State.** Selected song is in the URL (`?s=<folder name>`, via `history.replaceState`), and the last song picked is saved for visits without `?s=`. Other settings persist in `localStorage` under one key (`saveSettings`/`loadSavedSettings`). Volume, mute and pan are saved per voice name (not per song), so they carry over to every song with that voice. `applySavedMix()` rebuilds a song's mix in layers: pan preset, then hero voice, then per-voice values, then mutes. A pan preset, the hero button or the backing slider clears the per-voice values it replaces.
 
 **Diagnostic URL flags** (for the ongoing phone-stuttering investigation at non-1.0x speeds; see README):
 
