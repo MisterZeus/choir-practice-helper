@@ -103,6 +103,7 @@ function createApp(duration = 30, options = {}) {
         URLSearchParams,
         URL,
         Blob,
+        localStorage: options.localStorage,
         console: options.console || console,
         fetch: options.fetch || (async () => ({ ok: true, text: async () => '' })),
         setTimeout: () => 1,
@@ -549,10 +550,122 @@ test('media session reports when a song finishes naturally', () => {
         MediaMetadata: class { constructor(data) { Object.assign(this, data) } },
     })
     app.context.startPlayback()
+    const playPause = app.elements.get('playPause')
+    assert.equal(playPause.attributes['aria-label'], 'Pause audio')
     app.audio.currentTime = 31
     app.context.updateTrackProgress()
     assert.equal(mediaSession.playbackState, 'paused')
     assert.equal(positions.at(-1).position, 30)
+    // The play button must not keep announcing "Pause audio" once the song has finished.
+    assert.equal(playPause.attributes['aria-label'], 'Play audio')
+    assert.equal(playPause.attributes['aria-pressed'], 'false')
+})
+
+test('the progress slider announces the position as spoken text, not a percentage', () => {
+    const app = createApp(125)
+    app.context.updateTrackProgress()
+    const slider = app.elements.get('trackProgress')
+    assert.equal(slider.attributes['aria-valuetext'], '0:00 of 2:05')
+    assert.equal(app.elements.get('progressLabel').textContent, '0:00 / 2:05')
+
+    slider.value = '50'
+    slider.listeners.input({ target: slider })
+    assert.equal(slider.attributes['aria-valuetext'], '1:02 of 2:05')
+})
+
+test('the full mono preset centres every track, however many there are', async () => {
+    const app = createApp()
+    vm.runInContext('trackBuffers = Array.from({ length: 8 }, () => ({ duration })); gainNodes = []', app.context)
+    app.context.createPanningControls()
+    app.context.initializePanningSliders()
+    await app.context.setupAudio()
+    const panners = vm.runInContext('panners', app.context)
+    assert.equal(panners.length, 8)
+    assert.ok(panners.some((panner) => panner.pan.value !== 0))
+
+    app.elements.get('presetFullMono').listeners.click()
+    assert.ok(panners.every((panner) => panner.pan.value === 0))
+})
+
+const SETTINGS_KEY = 'choirPracticeHelper.settings'
+
+function createStorage(settings) {
+    const data = new Map(settings ? [[SETTINGS_KEY, JSON.stringify(settings)]] : [])
+    return {
+        getItem: (key) => (data.has(key) ? data.get(key) : null),
+        setItem: (key, value) => { data.set(key, String(value)) },
+        saved: () => JSON.parse(data.get(SETTINGS_KEY) || '{}'),
+    }
+}
+
+async function loadSong(app, files) {
+    vm.runInContext(`
+        songFiles = ${JSON.stringify(files)}
+        trackBuffers = songFiles.map(() => ({ duration }))
+        gainNodes = []
+        backingVolume = 0.2
+    `, app.context)
+    const rows = app.context.buildTrackControlRows()
+    app.context.initializeMuteButtons()
+    app.context.initializeTrackVolumeSliders()
+    app.context.initializePresetButtons()
+    app.context.createPanningControls()
+    app.context.initializePanningSliders()
+    await app.context.setupAudio()
+    return rows
+}
+
+test('remembers the hero voice and applies it to each later song that has that voice', async () => {
+    const storage = createStorage()
+    const app = createApp(30, { localStorage: storage })
+
+    let rows = await loadSong(app, ['./songs/A/sop-a.opus', './songs/A/alto-a.opus', './songs/A/tenor-a.opus'])
+    assert.equal(vm.runInContext('heroTrackIndex', app.context), -1)
+    rows[1].presetButton.listeners.click()
+    assert.equal(storage.saved().heroVoice, 'alto')
+
+    // The next song lists its voices in another order: the same voice becomes the hero.
+    app.context.resetUiForNewSong()
+    rows = await loadSong(app, ['./songs/B/bass-b.opus', './songs/B/tenor-b.opus', './songs/B/alto-b.opus'])
+    assert.equal(vm.runInContext('heroTrackIndex', app.context), 2)
+    assert.equal(rows[2].presetButton.attributes['aria-pressed'], 'true')
+    const gains = vm.runInContext('gainNodes', app.context)
+    assert.equal(gains[2].gain.value, 1)
+    assert.equal(gains[0].gain.value, 0.2)
+
+    // Clearing the hero voice is remembered too.
+    rows[2].presetButton.listeners.click()
+    assert.equal(storage.saved().heroVoice, null)
+    app.context.resetUiForNewSong()
+    await loadSong(app, ['./songs/C/sop-c.opus', './songs/C/alto-c.opus'])
+    assert.equal(vm.runInContext('heroTrackIndex', app.context), -1)
+})
+
+test('restores the saved speed and backing volume on load and saves changes to them', () => {
+    const storage = createStorage({ speed: 0.8, backingVolume: 0.35 })
+    const app = createApp(30, { localStorage: storage })
+    assert.equal(vm.runInContext('playbackSpeed', app.context), 0.8)
+    assert.equal(app.elements.get('speedControl').value, 0.8)
+    assert.equal(app.elements.get('speedLabel').textContent, '0.8x')
+    assert.equal(vm.runInContext('backingVolume', app.context), 0.35)
+    assert.equal(app.elements.get('backingVolume').value, 0.35)
+
+    app.changeSpeed('1.4')
+    assert.deepEqual(storage.saved(), { speed: 1.4, backingVolume: 0.35 })
+
+    vm.runInContext('heroTrackIndex = 0; gainNodes = []', app.context)
+    const backing = app.elements.get('backingVolume')
+    backing.value = '0.5'
+    backing.listeners.input()
+    assert.equal(storage.saved().backingVolume, 0.5)
+})
+
+test('unusable or unwritable saved settings are ignored', () => {
+    const storage = { getItem: () => '{not json', setItem() { throw new Error('storage is full') } }
+    const app = createApp(30, { localStorage: storage })
+    assert.equal(vm.runInContext('playbackSpeed', app.context), 1)
+    app.changeSpeed('0.8')
+    assert.equal(vm.runInContext('playbackSpeed', app.context), 0.8)
 })
 
 test('unsupported media session actions do not prevent other controls from registering', () => {
@@ -856,12 +969,15 @@ test('track and panning controls use each song file voice and control the matchi
 
     rows[4].muteButton.listeners.click()
     assert.equal(gains[4].gain.value, 0)
-    assert.equal(rows[4].muteButton.attributes['aria-label'], 'Unmute top')
+    // The label stays the same; aria-pressed carries the state.
+    assert.equal(rows[4].muteButton.attributes['aria-label'], 'Mute top')
+    assert.equal(rows[4].muteButton.attributes['aria-pressed'], 'true')
     rows[4].muteButton.listeners.click()
     rows[5].presetButton.listeners.click()
     assert.equal(gains[5].gain.value, 1)
     assert.equal(gains[4].gain.value, 0.2)
-    assert.equal(rows[5].presetButton.attributes['aria-label'], 'Clear middle as hero voice')
+    assert.equal(rows[5].presetButton.attributes['aria-label'], 'Set middle as hero voice')
+    assert.equal(rows[5].presetButton.attributes['aria-pressed'], 'true')
 
     rows[0].presetButton.listeners.click()
     const backingSlider = app.elements.get('backingVolume')
