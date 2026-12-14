@@ -38,7 +38,28 @@ let panningSliders = []
 
 const voiceNamesByOrder = ['soprano', 'alto', 'tenor', 'bass', 'top', 'middle', 'bottom', 'voice']
 const voiceLabels = { soprano: 'S', alto: 'A', tenor: 'T', bass: 'B', voice: 'V', top: 'Top', middle: 'Mid', bottom: 'Bot' }
+// Keep the rewind and fast-forward aria-labels in index.html in step with this value.
 const SEEK_SKIP_SECONDS = 5
+
+// A singer's own part, the practice speed and the backing level are remembered between visits and songs.
+const SETTINGS_KEY = 'choirPracticeHelper.settings'
+
+function loadSavedSettings() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY))
+        return saved && typeof saved === 'object' ? saved : {}
+    } catch (error) {
+        return {}
+    }
+}
+
+function saveSettings(changes) {
+    try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...loadSavedSettings(), ...changes }))
+    } catch (error) {
+        // Storage can be unavailable or full (private browsing, blocked site data); the setting is just not remembered.
+    }
+}
 
 function restoreStateFromUrl() {
     const params = new URLSearchParams(window.location.search)
@@ -632,27 +653,50 @@ function createTrackControlRow(index, label, voiceName) {
     presetButton.title = `Set ${voiceName} as hero voice`
     presetButton.textContent = '🦸'
     presetButton.addEventListener('click', () => {
-        const presetPanValues = Array.from({ length: getExpectedTrackCount() }, (_, voiceIndex) => voiceIndex === index
-            ? 0
-            : voiceIndex < index ? 1 : -1)
-        const volumes = getHeroMixVolumes(index)
-
-        if (heroTrackIndex === index) {
-            heroTrackIndex = -1
-            updateTrackVolumes(...getDefaultTrackVolumes())
-            updatePanningValues(...getOptimalVoicePanValues(getExpectedTrackCount(), true))
-            updateHeroPresetButtons()
-            return
-        }
-
-        heroTrackIndex = index
-        updateTrackVolumes(...volumes)
-        updatePanningValues(...presetPanValues)
-        updateHeroPresetButtons()
+        toggleHeroVoice(index)
+        saveSettings({ heroVoice: heroTrackIndex === -1 ? null : getTrackVoice(heroTrackIndex) })
     })
 
     row.append(labelElement, muteButton, volumeSlider, presetButton)
     return { row, muteButton, volumeSlider, presetButton }
+}
+
+function toggleHeroVoice(index) {
+    const presetPanValues = Array.from({ length: getExpectedTrackCount() }, (_, voiceIndex) => voiceIndex === index
+        ? 0
+        : voiceIndex < index ? 1 : -1)
+    const volumes = getHeroMixVolumes(index)
+
+    if (heroTrackIndex === index) {
+        heroTrackIndex = -1
+        updateTrackVolumes(...getDefaultTrackVolumes())
+        updatePanningValues(...getOptimalVoicePanValues(getExpectedTrackCount(), true))
+        updateHeroPresetButtons()
+        return
+    }
+
+    heroTrackIndex = index
+    updateTrackVolumes(...volumes)
+    updatePanningValues(...presetPanValues)
+    updateHeroPresetButtons()
+}
+
+// Called once a song's controls and audio nodes exist: picks the singer's remembered part again, if this song has it.
+function applySavedHeroVoice() {
+    try {
+        const voice = loadSavedSettings().heroVoice
+        if (!voice || heroTrackIndex !== -1) {
+            return
+        }
+
+        const index = Array.from({ length: getExpectedTrackCount() }, (_, trackIndex) => getTrackVoice(trackIndex))
+            .indexOf(voice)
+        if (index !== -1) {
+            toggleHeroVoice(index)
+        }
+    } catch (error) {
+        console.error('Error applying the saved hero voice', error)
+    }
 }
 
 function buildTrackControlRows() {
@@ -1174,22 +1218,16 @@ if (playPauseButton) {
 
 function resetHeroVoiceAndMix(panValues) {
     heroTrackIndex = -1
+    saveSettings({ heroVoice: null })
     updateTrackVolumes(...getDefaultTrackVolumes())
     updatePanningValues(...panValues)
     updateHeroPresetButtons()
 }
 
 function updateHeroPresetButtons() {
+    // The label stays "Set X as hero voice"; aria-pressed says whether it is on.
     presetButtons.forEach((button, index) => {
-        const isActive = heroTrackIndex === index
-        const voiceName = getTrackVoice(index)
-        button.setAttribute('aria-pressed', isActive ? 'true' : 'false')
-        button.setAttribute(
-            'aria-label',
-            isActive
-                ? `Clear ${voiceName} as hero voice`
-                : `Set ${voiceName} as hero voice`
-        )
+        button.setAttribute('aria-pressed', heroTrackIndex === index ? 'true' : 'false')
     })
     updateBackingVolumeState()
 }
@@ -1595,6 +1633,7 @@ async function setupAudio() {
             }
         }
 
+        applySavedHeroVoice()
         updateTrackProgress()
         return true
     } catch (error) {
@@ -1857,6 +1896,7 @@ function changeSpeed(value) {
         } else {
             updateMediaSessionPosition()
         }
+        saveSettings({ speed })
     } catch (error) {
         console.error('Error during changeSpeed', error)
     }
@@ -1869,6 +1909,14 @@ function formatTime(time) {
         return `${minutes}:${seconds.toString().padStart(2, '0')}`
     } catch (error) {
         console.error('Error during formatTime', error)
+    }
+}
+
+// The visible label is not announced (it changes several times a second); the slider carries the spoken position.
+function showProgressText(currentTime, duration) {
+    progressLabel.textContent = `${formatTime(currentTime)} / ${formatTime(duration)}`
+    if (typeof trackProgressSlider.setAttribute === 'function') {
+        trackProgressSlider.setAttribute('aria-valuetext', `${formatTime(currentTime)} of ${formatTime(duration)}`)
     }
 }
 
@@ -1894,6 +1942,8 @@ function updateTrackProgress() {
                 audioOutput.pause()
                 clearInterval(progressTimer)
                 playPauseButton.textContent = '▶️'
+                playPauseButton.setAttribute('aria-label', 'Play audio')
+                playPauseButton.setAttribute('aria-pressed', 'false')
                 void releaseWakeLock()
                 updateMediaSessionPlaybackState('paused')
                 updateMediaSessionPosition()
@@ -1902,7 +1952,7 @@ function updateTrackProgress() {
 
         trackProgressSlider.value = (100 * currentTime) / duration
 
-        progressLabel.textContent = `${formatTime(currentTime)} / ${formatTime(duration)}`
+        showProgressText(currentTime, duration)
 
         if (rewindButton) {
             rewindButton.disabled = currentTime < SEEK_SKIP_SECONDS
@@ -2018,11 +2068,8 @@ function muteTrack(index) {
     const button = muteButtons[index]
     if (button) {
         button.textContent = mutedStates[index] ? '🔇' : getVolumeSpeakerEmoji(trackVolumeValues[index])
+        // The label stays "Mute X"; aria-pressed says whether it is on. Changing both would be announced twice.
         button.setAttribute('aria-pressed', mutedStates[index] ? 'true' : 'false')
-        button.setAttribute(
-            'aria-label',
-            `${mutedStates[index] ? 'Unmute' : 'Mute'} ${getTrackVoice(index)}`
-        )
     }
     if (trackVolumeSliders[index]) {
         trackVolumeSliders[index].disabled = mutedStates[index]
@@ -2039,7 +2086,7 @@ trackProgressSlider.addEventListener('input', (event) => {
         isSeeking = true
         pausePlayback(true)
     }
-    progressLabel.textContent = `${formatTime((event.target.value / 100) * getTrackDuration())} / ${formatTime(getTrackDuration())}`
+    showProgressText((event.target.value / 100) * getTrackDuration(), getTrackDuration())
     seekTrack(event.target.value, false)
 })
 
@@ -2080,7 +2127,7 @@ if (speedControl) {
 }
 
 fullMonoButton.addEventListener('click', () => {
-    resetHeroVoiceAndMix([0, 0, 0, 0, 0, 0, 0])
+    resetHeroVoiceAndMix(new Array(getExpectedTrackCount()).fill(0))
 })
 
 fullStereoButton.addEventListener('click', () => {
@@ -2097,6 +2144,7 @@ backingVolumeSlider.addEventListener('input', () => {
     }
 
     backingVolume = parseFloat(backingVolumeSlider.value)
+    saveSettings({ backingVolume })
 
     const volumes = getHeroMixVolumes(heroTrackIndex)
     if (volumes) {
@@ -2104,6 +2152,33 @@ backingVolumeSlider.addEventListener('input', () => {
     }
 })
 
+// The speed and backing level come back when the page loads. The speed still returns to 1.0x when another song is
+// picked, as before; the hero voice is re-applied to each song that has it (see applySavedHeroVoice).
+function restoreSavedSettings() {
+    const saved = loadSavedSettings()
+
+    const savedSpeed = parseFloat(saved.speed)
+    if (Number.isFinite(savedSpeed)) {
+        // The slider clamps the value to its range and steps, so read it back.
+        speedControl.value = savedSpeed
+        const speed = parseFloat(speedControl.value)
+        if (Number.isFinite(speed)) {
+            playbackSpeed = speed
+            speedLabel.textContent = `${speed.toFixed(1)}x`
+        }
+    }
+
+    const savedBacking = parseFloat(saved.backingVolume)
+    if (Number.isFinite(savedBacking)) {
+        backingVolumeSlider.value = savedBacking
+        const volume = parseFloat(backingVolumeSlider.value)
+        if (Number.isFinite(volume)) {
+            backingVolume = volume
+        }
+    }
+}
+
+restoreSavedSettings()
 updateTrackProgress()
 updateBackingVolumeState()
 populateSongSelect()
