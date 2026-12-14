@@ -23,11 +23,12 @@ flowchart LR
         BS -->|"granular"| BE["Bass grain envelope GainNode(s)"] --> BG --> BP["Bass StereoPannerNode"]
         VS["Voice AudioBufferSourceNode(s)"] -->|"direct"| VG["Voice GainNode<br/>volume / mute"]
         VS -->|"granular"| VE["Voice grain envelope GainNode(s)"] --> VG --> VP["Voice StereoPannerNode"]
-        SP --> DEST["AudioContext.destination"]
-        AP --> DEST
-        TP --> DEST
-        BP --> DEST
-        VP --> DEST
+        SP --> FADE["Mix fade GainNode<br/>short ramps on stop / start"]
+        AP --> FADE
+        TP --> FADE
+        BP --> FADE
+        VP --> FADE
+        FADE --> DEST["AudioContext.destination"]
     end
 
     S --> SS
@@ -53,4 +54,5 @@ Solid arrows show audio data or playback output; dashed arrows show control and 
 - Each voice file is fetched and decoded into its own `AudioBuffer`. At 1.0x, one `AudioBufferSourceNode` per voice connects directly to that voice's volume `GainNode`.
 - At other speeds, the normal granular engine repeatedly creates short `AudioBufferSourceNode` grains. Each grain passes through its own envelope `GainNode` before the voice's volume `GainNode`. The opt-in `speedDiagnostic=rate` mode instead uses one source per voice and changes pitch with speed.
 - The generated WAV is played separately by the hidden `<audio>` element. It is **not** connected to the Web Audio mixer; its near-silent tone helps mobile browsers expose media controls. Its position and playback rate follow the Web Audio playhead.
-- The five panners feed the same Web Audio destination. The browser combines that output with the separate audio-element output for the device.
+- The five panners feed one shared mix-fade `GainNode`, which feeds the Web Audio destination. Before pausing, seeking or restarting stops the sources, it ramps the mix down over about 15 ms, and it ramps back up over about 10 ms whenever playback starts, so stopping mid-waveform does not click. The browser combines the Web Audio output with the separate audio-element output for the device.
+- When looping, direct sources are started with `loop = true` and the granular engine wraps its read position around the end of the song, so the song repeats without a gap. The playhead wraps with it. Turning looping on or off during playback restarts the sources at the same position.
