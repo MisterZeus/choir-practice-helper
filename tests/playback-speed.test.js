@@ -298,6 +298,44 @@ test('the silent track matches the song length, follows seeks and speed, and is 
     assert.equal(output.src, undefined)
 })
 
+test('the fixed-rate diagnostic keeps the silent track at 1x, looping and free-running', async () => {
+    const positions = []
+    const mediaSession = { setActionHandler() {}, setPositionState(state) { positions.push(state) } }
+    const app = createApp(30, { search: '?silentTrackRate=fixed', navigator: { mediaSession } })
+    vm.runInContext("URL = { createObjectURL: () => 'blob:fixed', revokeObjectURL() {} }", app.context)
+    vm.runInContext('gainNodes = []', app.context)
+    const output = app.elements.get('audioOutput')
+
+    await app.context.playPause()
+    assert.equal(output.src, 'blob:fixed')
+    assert.equal(output.loop, true)
+    assert.equal(output.playbackRate, 1)
+
+    app.changeSpeed('0.6')
+    assert.equal(vm.runInContext('activePlaybackSpeed', app.context), 0.6)
+    assert.equal(output.playbackRate, 1)
+
+    // Seeking and drift correction must not touch the free-running element.
+    output.currentTime = 7
+    app.audio.currentTime = 10.05
+    output.listeners.timeupdate()
+    assert.equal(output.currentTime, 7)
+    const slider = app.elements.get('trackProgress')
+    slider.value = '50'
+    slider.listeners.input({ target: slider })
+    slider.listeners.change({ target: slider })
+    assert.equal(output.currentTime, 7)
+
+    // Turning the song loop off must not let the element end before the slower song does.
+    app.elements.get('loopToggle').listeners.click()
+    app.elements.get('loopToggle').listeners.click()
+    output.listeners.timeupdate()
+    assert.equal(output.loop, true)
+
+    // The system controls still get the real speed from the Media Session position state.
+    assert.equal(positions.at(-1).playbackRate, 0.6)
+})
+
 test('loading the tracks attaches the real-length silent track before the first tap', async () => {
     const app = createApp(30, {
         OfflineAudioContext: class {

@@ -339,6 +339,15 @@ const SILENT_TRACK_TONE_HZ = 30
 const SILENT_TRACK_TONE_AMPLITUDE = 100
 const SILENT_TRACK_PRIMER_SECONDS = 1
 const SILENT_TRACK_DRIFT_SECONDS = 0.25
+// Diagnostic (?silentTrackRate=fixed): the media element stays at 1x, so the browser never has to time-stretch it while
+// the mixer plays at another speed. It loops instead of following the playhead, and the system controls get their
+// position from the Media Session position state.
+const FIXED_SILENT_TRACK_RATE = new URLSearchParams(window.location.search).get('silentTrackRate') === 'fixed'
+
+if (FIXED_SILENT_TRACK_RATE) {
+    console.info('Silent track diagnostic enabled: the media element stays at 1x and is not kept in step with the playhead.')
+}
+
 let silentTrackUrl = null
 let silentTrackDuration = 0
 
@@ -388,7 +397,7 @@ function loadSilentTrack(songDuration) {
     silentTrackUrl = URL.createObjectURL(createSilentWavBlob(target))
     silentTrackDuration = target
     // Loop the primer so it never ends, and drops the media notification, while the song is still loading.
-    audioOutput.loop = !(songDuration > 0) || isLooping
+    audioOutput.loop = FIXED_SILENT_TRACK_RATE || !(songDuration > 0) || isLooping
     audioOutput.src = silentTrackUrl
     if (previousUrl) {
         URL.revokeObjectURL(previousUrl)
@@ -413,6 +422,16 @@ function syncSilentTrack(position = getCurrentPlayhead()) {
         return
     }
     try {
+        if (FIXED_SILENT_TRACK_RATE) {
+            // The element free-runs, so it must keep looping: at speeds below 1x the song outlasts the silent track.
+            if (audioOutput.playbackRate !== 1) {
+                audioOutput.playbackRate = 1
+            }
+            if (!audioOutput.loop) {
+                audioOutput.loop = true
+            }
+            return
+        }
         // Avoid redundant writes: touching playbackRate or currentTime right after play() can disturb the media notification.
         const target = Math.min(position, songDuration)
         if (audioOutput.playbackRate !== activePlaybackSpeed) {
