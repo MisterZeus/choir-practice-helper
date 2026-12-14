@@ -295,6 +295,7 @@ test('media session follows playback, seeking, speed, and song changes', async (
     assert.equal(mediaSession.metadata.artwork[0].src, './bsclogo_216x216.png')
     assert.equal(mediaSession.playbackState, 'playing')
     assert.equal(positions.at(-1).duration, 30)
+    const firstMetadata = mediaSession.metadata
 
     app.audio.currentTime = 3.05
     handlers.pause()
@@ -313,6 +314,8 @@ test('media session follows playback, seeking, speed, and song changes', async (
     await new Promise((resolve) => setImmediate(resolve))
     assert.equal(mediaSession.playbackState, 'playing')
     assert.equal(positions.at(-1).playbackRate, 0.6)
+    // Resuming the same song must not replace the metadata (which refetches the artwork).
+    assert.equal(mediaSession.metadata, firstMetadata)
 
     handlers.seekto({ seekTime: 20 })
     assert.equal(mediaSession.playbackState, 'playing')

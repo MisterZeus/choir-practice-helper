@@ -1617,8 +1617,15 @@ function updateMediaSessionMetadata() {
         return
     }
 
+    // Replacing the metadata makes the browser fetch the artwork again, so
+    // only build it when it is missing or the song has changed.
+    const title = songFolder || 'Choir Practice Helper'
+    if (navigator.mediaSession.metadata?.title === title) {
+        return
+    }
+
     navigator.mediaSession.metadata = new MediaMetadata({
-        title: songFolder || 'Choir Practice Helper',
+        title,
         artist: 'Brighton Swing Choir',
         album: 'Choir Practice Helper',
         artwork: [{ src: './bsclogo_216x216.png', sizes: '216x216', type: 'image/png' }],
