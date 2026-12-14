@@ -14,13 +14,13 @@ function deferred() {
     return { promise, resolve, reject }
 }
 
-function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.opus') {
+function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.opus', { canPlayOpus = true } = {}) {
     const downloads = []
     const decodes = []
     const element = { value: '1', addEventListener() { }, appendChild() { }, setAttribute() { } }
     const document = {
         getElementById(id) { return id === 'songSelect' ? null : element },
-        createElement() { return { addEventListener() { } } },
+        createElement() { return { addEventListener() { }, canPlayType: () => (canPlayOpus ? 'maybe' : '') } },
         addEventListener() { },
     }
     class OfflineAudioContext {
@@ -96,7 +96,7 @@ test('downloads concurrently, decodes as each finishes, and preserves track orde
 })
 
 test('waits for other decodes on failure and reuses downloaded blobs on retry', async () => {
-    const { context, downloads, decodes } = createApp()
+    const { context, downloads, decodes } = createApp('Test/soprano.aac\nTest/alto.aac\nTest/tenor.aac', { canPlayOpus: false })
     const result = context.preloadSongAudioBuffers('Test')
     await tick()
     downloads.forEach(finishDownload)
@@ -109,7 +109,7 @@ test('waits for other decodes on failure and reuses downloaded blobs on retry', 
     await tick()
     assert.equal(finished, false)
     decodes[2].resolve('tenor')
-    await assert.rejects(result, /decode failed/)
+    await assert.rejects(result, /Could not decode audio track 1/)
 
     const retry = context.preloadSongAudioBuffers('Test')
     await tick()
@@ -251,4 +251,38 @@ test('oversized compressed songs share in-flight downloads but are not retained'
     assert.equal(app.downloads.length, 82)
     app.downloads.slice(41).forEach(finishDownload)
     await Promise.all(await retry)
+})
+
+test('picks .aac when the browser cannot play Ogg Opus', async () => {
+    const { context } = createApp('Test/soprano.opus\nTest/soprano.aac', { canPlayOpus: false })
+    assert.equal(vm.runInContext('audioFileExtension', context), '.aac')
+})
+
+test('switches to .aac when Opus cannot be decoded, and drops the cached Opus audio', async () => {
+    const app = createApp('Test/soprano.opus\nTest/alto.opus\nTest/soprano.aac\nTest/alto.aac')
+    const { context, downloads, decodes } = app
+    const result = context.preloadSongAudioBuffers('Test')
+    await tick()
+    downloads.forEach(finishDownload)
+    await tick()
+    decodes[0].reject(new Error('EncodingError'))
+    decodes[1].resolve('alto')
+    await assert.rejects(result, (error) => error.name === 'AudioDecodeError' && error.extension === '.opus')
+
+    assert.equal(vm.runInContext('audioFileExtension', context), '.aac')
+    assert.equal(vm.runInContext("songAudioBufferPrefetches.has('Test|.opus')", context), false)
+
+    const decoded = await finishLoad(app, 'Test')
+    assert.deepEqual(downloads.slice(2).map(({ url }) => url), ['./songs/Test/soprano.aac', './songs/Test/alto.aac'])
+    assert.equal(decoded.length, 2)
+})
+
+test('a failed download does not switch formats', async () => {
+    const { context, downloads, decodes } = createApp('Test/soprano.opus\nTest/soprano.aac')
+    const result = context.preloadSongAudioBuffers('Test')
+    await tick()
+    downloads[0].resolve({ ok: false, status: 404 })
+    await assert.rejects(result, /Could not fetch/)
+    assert.equal(decodes.length, 0)
+    assert.equal(vm.runInContext('audioFileExtension', context), '.opus')
 })

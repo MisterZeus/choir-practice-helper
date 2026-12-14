@@ -40,9 +40,9 @@ For each song you want to add to your practice tool:
 3. In the filename box, type: `YourSongName/songpart-alto.aac` (replace "YourSongName" with your song's name, and "alto" with the voice part)
 4. You'll need audio files for each voice part (alto, soprano, tenor, bass)
 
-**Important:** You'll need audio files in one of these formats:
+**Important:** You'll need audio files in both of these formats:
 
-- `.aac` files (if any of your choir members use iPhones or the Safari browser)
+- `.aac` files (for browsers that cannot play Opus, such as Safari before version 18.4)
 - `.opus` files (recommended – smaller file size)
 
 Each song folder should contain files like:
