@@ -13,7 +13,7 @@ A static, no-build web app (served via GitHub Pages) that helps choir singers pr
 - Run one test by name: `node --test --test-name-pattern="<regex>" tests/`
 - Run the app locally: serve the repo root over HTTP (e.g. `python -m http.server`) — `fetch` of `songs/audio_paths.txt` fails from `file://`.
 
-There is no lint or build step.
+There is no lint or build step. CI (`.github/workflows/test.yml`) runs the tests on Node 22 on every push and PR to `main`; its job is named `test`, which is the required status check on `main`.
 
 ## Architecture
 
