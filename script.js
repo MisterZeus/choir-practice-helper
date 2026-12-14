@@ -1007,14 +1007,25 @@ function fadeOutMix() {
 // A *fixed* grain period always beats with sustained vocal harmonics (audible as warbling), no matter how short it is,
 // so on top of a high overlap ratio and a smooth Hann window, we randomize both the grain period and the read
 // position per grain to remove the single beat frequency entirely rather than just shifting it.
-const GRAIN_DURATION_MS = 160
-const GRAIN_PERIOD_MS = 60
+// Grains are longest at the slowest speed, where each stretch of audio is repeated most, and shorter at fast speeds so
+// consonants and note onsets are not smeared (SoundTouch's automatic mode follows the same pattern).
+const GRAIN_DURATION_SLOW_MS = 120
+const GRAIN_DURATION_FAST_MS = 80
+const GRAIN_DURATION_SLOW_SPEED = 0.6
+const GRAIN_DURATION_FAST_SPEED = 1.5
+// Hann-windowed grains with randomized phases sum to the original power when duration / period = 8/3
+// (mean of the squared window, 3/8, times the overlap). So the period follows the duration to keep the level matched to
+// 1.0x playback; change this ratio only together with a gain correction of sqrt(period / (0.375 * duration)).
+const GRAIN_OVERLAP_RATIO = 8 / 3
 const GRAIN_PERIOD_JITTER_RATIO = 0.6
 const GRAIN_POSITION_JITTER_MS = 8
-const GRAIN_JITTER_MS = 6
-const GRAIN_SCHEDULE_LOOKAHEAD_MS = 250
+// A long lookahead rides out main-thread pauses (much longer on phones). It delays nothing audible: volume, pan and mute
+// act after the grains, and stopping cancels grains that are already scheduled.
+const GRAIN_SCHEDULE_LOOKAHEAD_MS = 750
 const GRAIN_SCHEDULE_INTERVAL_MS = 25
-const GRAIN_RECOVERY_LEAD_MS = 10
+// After a late timer, the next grain starts at least this far ahead, so that it is still in the future by the time the
+// audio thread renders it (phones render in larger blocks; see `getGrainRecoveryLeadSeconds`).
+const GRAIN_MIN_RECOVERY_LEAD_MS = 40
 const GRAIN_DIAGNOSTIC_INTERVAL_MS = 10000
 const GRAIN_WARNING_INTERVAL_MS = 5000
 const GRAIN_PROFILE_ENABLED = new URLSearchParams(window.location.search).get('grainProfile') === '1'
@@ -1029,6 +1040,79 @@ const GRAIN_ENVELOPE_CURVE = Float32Array.from(
     { length: GRAIN_ENVELOPE_STEPS },
     (_, index) => 0.5 * (1 - Math.cos((2 * Math.PI * index) / (GRAIN_ENVELOPE_STEPS - 1)))
 )
+
+function getGrainDurationSeconds(speed) {
+    const progress = Math.min(1, Math.max(0,
+        (speed - GRAIN_DURATION_SLOW_SPEED) / (GRAIN_DURATION_FAST_SPEED - GRAIN_DURATION_SLOW_SPEED)))
+    return (GRAIN_DURATION_SLOW_MS + (GRAIN_DURATION_FAST_MS - GRAIN_DURATION_SLOW_MS) * progress) / 1000
+}
+
+function getGrainRecoveryLeadSeconds(audioContext) {
+    return Math.max(GRAIN_MIN_RECOVERY_LEAD_MS / 1000, 2 * (audioContext.baseLatency || 0))
+}
+
+// One-shot timers for the granular scheduler. They run in a Worker (grain-timer-worker.js) when one can be started, so
+// they keep their interval when the page is in the background; otherwise, or if the Worker fails, on the page itself.
+const grainTimer = {
+    worker: undefined, // undefined: not tried yet; null: not available
+    pending: new Map(),
+    nextId: 1,
+
+    set(callback, delayMs) {
+        const worker = this.getWorker()
+        const handle = { id: this.nextId++, callback, timeoutId: null }
+        if (worker) {
+            this.pending.set(handle.id, handle)
+            worker.postMessage({ type: 'set', id: handle.id, delayMs })
+        } else {
+            handle.timeoutId = setTimeout(callback, delayMs)
+        }
+        return handle
+    },
+
+    clear(handle) {
+        if (!handle) { return }
+        if (handle.timeoutId !== null) {
+            clearTimeout(handle.timeoutId)
+        } else if (this.pending.delete(handle.id) && this.worker) {
+            this.worker.postMessage({ type: 'clear', id: handle.id })
+        }
+    },
+
+    getWorker() {
+        if (this.worker !== undefined) { return this.worker }
+        this.worker = null
+        if (!window.Worker) { return null }
+        try {
+            const worker = new window.Worker('grain-timer-worker.js')
+            worker.onmessage = ({ data: id }) => {
+                const handle = this.pending.get(id)
+                if (handle) {
+                    this.pending.delete(id)
+                    handle.callback()
+                }
+            }
+            worker.onerror = (error) => {
+                console.warn('Grain timer worker failed; using page timers instead.', error && error.message)
+                this.fallBack()
+            }
+            this.worker = worker
+        } catch (error) {
+            console.warn('Grain timer worker unavailable; using page timers instead.', error)
+        }
+        return this.worker
+    },
+
+    // Moves any waiting timers onto page timers, firing them straight away since their worker timing is lost.
+    fallBack() {
+        if (this.worker) { this.worker.terminate() }
+        this.worker = null
+        this.pending.forEach((handle) => {
+            handle.timeoutId = setTimeout(handle.callback, 0)
+        })
+        this.pending.clear()
+    },
+}
 
 function recordGrainTiming(profile, name, startedAt) {
     const elapsed = performance.now() - startedAt
@@ -1047,6 +1131,8 @@ class GranularEngine {
         this.startPlayhead = 0
         this.startContextTime = 0
         this.speed = 1
+        this.grainDuration = getGrainDurationSeconds(1)
+        this.grainPeriod = this.grainDuration / GRAIN_OVERLAP_RATIO
         this.sources = new Set()
         this.diagnostics = null
     }
@@ -1056,6 +1142,8 @@ class GranularEngine {
         const startedAt = GRAIN_PROFILE_ENABLED ? performance.now() : 0
         this.startPlayhead = startPlayhead
         this.speed = speed
+        this.grainDuration = getGrainDurationSeconds(speed)
+        this.grainPeriod = this.grainDuration / GRAIN_OVERLAP_RATIO
         this.startContextTime = startContextTime
         this.nextGrainTime = startContextTime
         this.diagnostics = {
@@ -1081,10 +1169,12 @@ class GranularEngine {
         console.debug('Granular playback started', {
             speed, startPlayhead, tracks: trackBuffers.length,
             sampleRate: this.audioContext.sampleRate,
-            grainDurationMs: GRAIN_DURATION_MS,
-            grainPeriodMs: GRAIN_PERIOD_MS,
+            grainDurationMs: this.grainDuration * 1000,
+            grainPeriodMs: this.grainPeriod * 1000,
             lookaheadSeconds: GRAIN_SCHEDULE_LOOKAHEAD_MS / 1000,
             intervalMs: GRAIN_SCHEDULE_INTERVAL_MS,
+            recoveryLeadSeconds: getGrainRecoveryLeadSeconds(this.audioContext),
+            workerTimer: Boolean(grainTimer.getWorker()),
         })
         this.scheduleAheadLoop()
         if (this.diagnostics.profile) {
@@ -1096,7 +1186,7 @@ class GranularEngine {
     stop(when) {
         const profile = this.diagnostics && this.diagnostics.profile
         const startedAt = profile ? performance.now() : 0
-        clearTimeout(this.timer)
+        grainTimer.clear(this.timer)
         this.timer = null
         this.sources.forEach((source) => {
             if (when) {
@@ -1169,7 +1259,7 @@ class GranularEngine {
                 })
                 diagnostics.nextWarning = now + GRAIN_WARNING_INTERVAL_MS / 1000
             }
-            this.nextGrainTime = now + GRAIN_RECOVERY_LEAD_MS / 1000
+            this.nextGrainTime = now + getGrainRecoveryLeadSeconds(this.audioContext)
         }
 
         if (now >= diagnostics.nextReport) {
@@ -1204,21 +1294,20 @@ class GranularEngine {
             const bufferPosition = duration > 0 && isLooping ? elapsedPosition % duration : elapsedPosition
             this.scheduleGrain(this.nextGrainTime, bufferPosition)
             diagnostics.grains += 1
-            this.nextGrainTime += GRAIN_PERIOD_MS / 1000 * (1 + (Math.random() - 0.5) * GRAIN_PERIOD_JITTER_RATIO)
+            this.nextGrainTime += this.grainPeriod * (1 + (Math.random() - 0.5) * GRAIN_PERIOD_JITTER_RATIO)
         }
 
         if (profile) {
             recordGrainTiming(profile, 'scheduleAheadLoop', startedAt)
             profile.nextTimerDue = performance.now() + GRAIN_SCHEDULE_INTERVAL_MS
         }
-        this.timer = setTimeout(this.scheduleAheadLoop, GRAIN_SCHEDULE_INTERVAL_MS)
+        this.timer = grainTimer.set(this.scheduleAheadLoop, GRAIN_SCHEDULE_INTERVAL_MS)
     }
 
-    scheduleGrain(time, bufferPosition) {
+    scheduleGrain(grainTime, bufferPosition) {
         const profile = this.diagnostics.profile
         const startedAt = profile ? performance.now() : 0
         if (profile) { profile.branches.grains += 1 }
-        const grainTime = time + Math.random() * (GRAIN_JITTER_MS / 1000)
         const jitteredPosition = Math.max(0, bufferPosition + (Math.random() - 0.5) * (GRAIN_POSITION_JITTER_MS / 1000))
 
         trackBuffers.forEach((buffer, index) => {
@@ -1231,8 +1320,8 @@ class GranularEngine {
                 return
             }
 
-            const grainDuration = Math.min(GRAIN_DURATION_MS / 1000, buffer.duration - jitteredPosition)
-            if (profile && grainDuration < GRAIN_DURATION_MS / 1000) { profile.branches.shortenedGrains += 1 }
+            const grainDuration = Math.min(this.grainDuration, buffer.duration - jitteredPosition)
+            if (profile && grainDuration < this.grainDuration) { profile.branches.shortenedGrains += 1 }
 
             const envelopeStartedAt = profile ? performance.now() : 0
             const envelope = this.audioContext.createGain()

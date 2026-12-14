@@ -24,7 +24,7 @@ There is no lint or build step. CI (`.github/workflows/test.yml`) runs the tests
 **Audio graph.** See `AUDIO_ARCHITECTURE.md` for the diagram. In short: one shared `AudioContext`; each voice is decoded to an `AudioBuffer` → per-voice `GainNode` (volume/mute) → `StereoPannerNode` → shared mix-fade `GainNode` (short ramps on stop/start to avoid clicks) → destination.
 
 - At 1.0x, one `AudioBufferSourceNode` per voice plays directly.
-- At other speeds, a main-thread **granular engine** schedules short overlapping grains (each with its own envelope gain) to change tempo without changing pitch.
+- At other speeds, a main-thread **granular engine** schedules short overlapping grains (each with its own envelope gain) to change tempo without changing pitch. Grain length depends on speed, and the grain spacing follows it at a fixed 8/3 overlap so the level matches 1.0x. Its scheduler ticks come from `grain-timer-worker.js` when a Worker can be started, and from `setTimeout` otherwise (as in the tests).
 - Looping uses `loop = true` on direct sources, or a wrapping read position in the granular engine.
 
 **Media Session / background playback.** A hidden `<audio>` element plays a generated near-silent 30 Hz WAV (a Blob URL; pure silence is ignored by Firefox Android). It is *not* connected to the Web Audio graph. It exists only so mobile OSes show lock-screen controls and keep playback alive, and it is kept in step with the Web Audio playhead (play/pause/seek/rate). `AudioContext.currentTime` is the source of truth for the playhead.
