@@ -1,4 +1,3 @@
-const safariWarning = document.getElementById('safariWarning')
 const rewindButton = document.getElementById('rewind')
 const fastForwardButton = document.getElementById('fastForward')
 const playPauseButton = document.getElementById('playPause')
@@ -134,7 +133,6 @@ function resetUiForNewSong() {
     if (fastForwardButton) { fastForwardButton.disabled = true }
 
     if (audioStatus) { audioStatus.textContent = '' }
-    if (safariWarning) { safariWarning.textContent = '' }
 
     if (progressLabel) { progressLabel.textContent = '0:00 / 0:00' }
     if (trackProgressSlider) { trackProgressSlider.value = 0 }
@@ -263,14 +261,14 @@ function getVoiceOrder(file) {
     return 9
 }
 
-function getSongFilesFromAudioPaths(audioPaths, targetFolder) {
+function getSongFilesFromAudioPaths(audioPaths, targetFolder, extension = audioFileExtension) {
     return audioPaths
         .map((path) => normalizePathValue(path).replace(/^songs\//, ''))
         .filter((path) => {
             const [folderName] = path.split('/')
             return folderName === targetFolder
         })
-        .filter((path) => path.toLowerCase().endsWith(audioFileExtension.toLowerCase()))
+        .filter((path) => path.toLowerCase().endsWith(extension.toLowerCase()))
         .map((path) => `./songs/${path}`)
         .sort((a, b) => getVoiceOrder(a) - getVoiceOrder(b))
 }
@@ -312,20 +310,20 @@ function fetchAudioBlobs(urls, cacheKey, onFailure) {
     })
 }
 
-async function prefetchSongAudioBuffers(folder) {
+async function prefetchSongAudioBuffers(folder, extension = audioFileExtension) {
     const targetFolder = normalizeSongFolder(folder)
     if (!targetFolder) {
         return []
     }
 
-    const cacheKey = `${targetFolder}|${audioFileExtension}`
+    const cacheKey = `${targetFolder}|${extension}`
     const audioPaths = await audioPathsPromise
     const existing = songAudioBufferPrefetches.get(cacheKey) || pendingAudioPrefetches.get(cacheKey)
     if (existing) {
         return existing.promise
     }
 
-    const songFilesForFolder = getSongFilesFromAudioPaths(audioPaths, targetFolder)
+    const songFilesForFolder = getSongFilesFromAudioPaths(audioPaths, targetFolder, extension)
     const entry = { count: songFilesForFolder.length, promise: null }
     const blobPromises = fetchAudioBlobs(songFilesForFolder, cacheKey, () => {
         if (songAudioBufferPrefetches.get(cacheKey) === entry) {
@@ -494,6 +492,31 @@ function getDecodingAudioContext() {
     return decodingAudioContext
 }
 
+class AudioDecodeError extends Error {
+    constructor(message, extension, cause) {
+        super(message, { cause })
+        this.name = 'AudioDecodeError'
+        this.extension = extension
+    }
+}
+
+// canPlayType() reports what <audio> can play, but tracks are decoded by Web Audio, which may disagree. If Opus
+// fails to decode, use AAC for the rest of the visit and drop the Opus downloads and decodes cached so far.
+function switchToAacFallback(error) {
+    if (audioFileExtension !== '.opus') {
+        return
+    }
+    console.warn('Opus audio could not be decoded; switching to AAC.', error)
+    audioFileExtension = '.aac'
+    for (const cache of [songAudioBufferPrefetches, decodedAudioBufferCache]) {
+        for (const key of Array.from(cache.keys())) {
+            if (key.endsWith('|.opus')) {
+                cache.delete(key)
+            }
+        }
+    }
+}
+
 // Decodes buffers in the background so playback can start instantly once the user presses play.
 // Subscribe via subscribeToLoadProgress(cacheKey, ...) to observe download/decode progress for a folder.
 async function preloadSongAudioBuffers(folder) {
@@ -502,17 +525,18 @@ async function preloadSongAudioBuffers(folder) {
         return []
     }
 
-    const cacheKey = `${targetFolder}|${audioFileExtension}`
+    const extension = audioFileExtension
+    const cacheKey = `${targetFolder}|${extension}`
     const audioPaths = await audioPathsPromise
     const existing = decodedAudioBufferCache.get(cacheKey) || pendingAudioDecodes.get(cacheKey)
     if (existing) {
         return existing.promise
     }
 
-    const entry = { count: getSongFilesFromAudioPaths(audioPaths, targetFolder).length, promise: null }
+    const entry = { count: getSongFilesFromAudioPaths(audioPaths, targetFolder, extension).length, promise: null }
     entry.promise = (async () => {
         const context = getDecodingAudioContext()
-        const audioBlobPromises = await prefetchSongAudioBuffers(targetFolder)
+        const audioBlobPromises = await prefetchSongAudioBuffers(targetFolder, extension)
 
         const results = await Promise.allSettled(audioBlobPromises.map(async (audioBlobPromise, index) => {
             const audioBlob = await audioBlobPromise
@@ -520,7 +544,11 @@ async function preloadSongAudioBuffers(folder) {
 
             // Firefox may detach buffers after decodeAudioData; decode from a fresh buffer each time.
             const arrayBuffer = await audioBlob.arrayBuffer()
-            return context.decodeAudioData(arrayBuffer)
+            try {
+                return await context.decodeAudioData(arrayBuffer)
+            } catch (error) {
+                throw new AudioDecodeError(`Could not decode audio track ${index + 1}.`, extension, error)
+            }
         }))
 
         return results.map((result) => {
@@ -532,6 +560,9 @@ async function preloadSongAudioBuffers(folder) {
     })().catch((error) => {
         if (decodedAudioBufferCache.get(cacheKey) === entry) {
             decodedAudioBufferCache.delete(cacheKey)
+        }
+        if (error instanceof AudioDecodeError && error.extension === '.opus') {
+            switchToAacFallback(error)
         }
         throw error
     })
@@ -876,30 +907,16 @@ function initializePanningSliders() {
     }
 }
 
-// Safari 3.0+ "[object HTMLElementConstructor]"
-const is_iOS_Safari = /constructor/i.test(window.HTMLElement)
-    || (
-        function (p) {
-            return p.toString() === "[object SafariRemoteNotification]"
-        })(!window['safari']
-            || (typeof safari !== 'undefined' && window['safari'].pushNotification)
-        )
-    || [
-        'iPad Simulator',
-        'iPhone Simulator',
-        'iPod Simulator',
-        'iPad',
-        'iPhone',
-        'iPod'
-    ].includes(navigator.platform)
-    // iPad on iOS 13 detection
-    || (navigator.userAgent.includes("Mac") && "ontouchend" in document)
-    || /iPad|iPhone|iPod/.test(navigator.userAgent)
-
-let audioFileExtension = ".opus"
-if (is_iOS_Safari) {
-    audioFileExtension = ".aac"
+// Prefer Opus (smaller files); fall back to AAC where Ogg Opus is unsupported (e.g. Safari before 18.4).
+function canPlayOggOpus() {
+    if (typeof audioOutput.canPlayType !== 'function') {
+        return true
+    }
+    return audioOutput.canPlayType('audio/ogg; codecs="opus"') !== ''
 }
+
+// Can change to '.aac' at runtime: see switchToAacFallback().
+let audioFileExtension = canPlayOggOpus() ? '.opus' : '.aac'
 
 void preloadSongAudioBuffers(songFolder)
 
@@ -1448,12 +1465,6 @@ async function playPause() {
         }
         startPlayback()
 
-        if (is_iOS_Safari && isPlaying) {
-            safariWarning.textContent = "⚠️ Safari detected." +
-                " If you cannot hear the audio," +
-                " please turn off your Silent mode and turn your volume up."
-        };
-
         stopButton.disabled = false
         stopButton.textContent = '⏹️'
     } catch (error) {
@@ -1523,10 +1534,6 @@ function stop() {
         void releaseWakeLock()
         updateMediaSessionPlaybackState('paused')
         updateMediaSessionPosition()
-
-        if (is_iOS_Safari && !isPlaying) {
-            safariWarning.textContent = ""
-        };
     } catch (error) {
         console.error('Error during stop', error)
     }
@@ -1802,6 +1809,10 @@ async function loadAudioBuffers(targetFolder = songFolder, loadGeneration = song
         setStatus(`Loaded ${songFiles.length} audio tracks for ${requestedFolder}.`)
 
     } catch (error) {
+        if (error instanceof AudioDecodeError && error.extension !== audioFileExtension && isCurrentLoad()) {
+            // Opus could not be decoded and switchToAacFallback() has run: load the AAC copies instead.
+            return await loadAudioBuffers(targetFolder, loadGeneration)
+        }
         console.error('Error during loadAudioBuffers', error)
         if (isCurrentLoad()) {
             setStatus(formatAudioLoadError(error, requestedFolder))

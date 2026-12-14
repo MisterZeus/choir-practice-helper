@@ -17,7 +17,7 @@ There is no lint or build step.
 
 ## Architecture
 
-**Song discovery.** The app does not list directories. It fetches `songs/audio_paths.txt`, a list of relative paths (one per line, Windows backslashes allowed). A song is a folder under `songs/`; its voices are the files in that folder with the chosen extension. **After adding/removing audio, regenerate `audio_paths.txt`** with `songs/DirToText.bat` (which also runs the AAC/Opus conversion scripts). Each song should have both `.opus` and `.aac` copies: iOS/Safari get `.aac`, everyone else `.opus` (`audioFileExtension` in `script.js`).
+**Song discovery.** The app does not list directories. It fetches `songs/audio_paths.txt`, a list of relative paths (one per line, Windows backslashes allowed). A song is a folder under `songs/`; its voices are the files in that folder with the chosen extension. **After adding/removing audio, regenerate `audio_paths.txt`** with `songs/DirToText.bat` (which also runs the AAC/Opus conversion scripts). Each song should have both `.opus` and `.aac` copies: browsers that can play Ogg Opus (`canPlayType`) get `.opus`, others (e.g. older Safari) get `.aac` (`audioFileExtension` in `script.js`).
 
 **Voice ordering/panning.** `getVoiceOrder()` sorts tracks by filename keywords (soprano/sop, alto/alt, tenor/ten, bass/bas, top, mid, bottom, voice), and `getOptimalVoicePanValues()` spreads them evenly across the stereo field. New filename conventions may need a new keyword there.
 
