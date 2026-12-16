@@ -33,31 +33,46 @@ Follow these simple steps to create your own version:
 
 ### Step 3: Add Your Own Choir's Songs
 
-For each song you want to add to your practice tool:
+Each song is a folder inside **songs**, holding one audio file per voice part. For each song you want to add:
 
 1. Go to the **songs** folder in your GitHub copy
-2. Click **Add file** → **Create new file**
-3. In the filename box, type: `YourSongName/songpart-alto.aac` (replace "YourSongName" with your song's name, and "alto" with the voice part)
-4. You'll need audio files for each voice part (alto, soprano, tenor, bass)
+2. Click **Add file** → **Upload files**
+3. Drag in a folder named after your song (e.g. `Your Song Name`) containing the voice files. GitHub keeps the folder name.
+4. Click **Commit changes**
 
-**Important:** You'll need audio files in both of these formats:
+**Important:** Each voice needs a copy in both of these formats:
 
-- `.aac` files (for browsers that cannot play Opus, such as Safari before version 18.4)
-- `.opus` files (recommended – smaller file size)
+- `.opus` files (smaller; used by most browsers)
+- `.aac` files (used by browsers that cannot play Opus, such as older Safari)
 
-Each song folder should contain files like:
+Name the files after the voice part, because the app uses the name to order the voices and spread them from left to right. It recognises `soprano`/`sop`, `alto`/`alt`, `tenor`/`ten`, `bass`/`bas`, `top`, `middle`/`mid`, `bottom`/`bot` and `voice`. A song folder should look something like:
 
-- `songname-alto.opus` (or .aac)
-- `songname-soprano.opus` (or .aac)
-- `songname-tenor.opus` (or .aac)
-- `songname-bass.opus` (or .aac)
+- `alto-yoursong.opus` and `alto-yoursong.aac`
+- `soprano-yoursong.opus` and `soprano-yoursong.aac`
+- `tenor-yoursong.opus` and `tenor-yoursong.aac`
+- `bass-yoursong.opus` and `bass-yoursong.aac`
 
-### Step 4: Use Your Tool
+### Step 4: Update the Song List
 
-1. On your GitHub copy, scroll to find the green **Code** button
-2. Click it and copy the link shown
-3. In your browser, go to: `https://your-github-username.github.io/choir-practice-helper/`
+The app only knows about songs listed in `songs/audio_paths.txt`, so **update it whenever you add or delete songs** (including after Step 2). It has one line per audio file, giving its path inside the **songs** folder, for example:
+
+```text
+Your Song Name\alto-yoursong.opus
+Your Song Name\alto-yoursong.aac
+```
+
+To edit it on GitHub, open the file, click the pencil icon, make your changes and click **Commit changes**. On Windows, `songs/DirToText.bat` can rebuild the whole list for you (see below).
+
+### Step 5: Turn On Your Website
+
+1. On your GitHub copy, go to **Settings** → **Pages**
+2. Under **Build and deployment**, set **Source** to **Deploy from a branch**, choose the **main** branch and the **/ (root)** folder, then click **Save**
+3. After a minute or two, go to `https://your-github-username.github.io/choir-practice-helper/` (replace `your-github-username` with your GitHub username)
 4. You can now see your own songs!
+
+### Optional: Remove the Visitor Counter
+
+The page counts visits with GoatCounter, reporting to the original author's account. To stop that, delete the `<script data-goatcounter=...>` tag from `index.html`, and remove the `goatcounter` addresses and the `sha384-...` hash from the `Content-Security-Policy` line near the top of the same file.
 
 ---
 
@@ -65,10 +80,11 @@ Each song folder should contain files like:
 
 The app caches up to 12 decoded tracks and 40 compressed audio files, evicting the oldest songs as needed. A song larger than a cache limit is played without retaining it in that cache. Currently playing and in-flight audio may temporarily use additional memory.
 
-If you need help converting audio files to the right format, the `songs` folder contains these helper scripts:
+If you need help converting audio files to the right format, the `songs` folder contains these Windows helper scripts. They need [ffmpeg](https://ffmpeg.org/) (`winget install ffmpeg`), convert every MP3, WAV, FLAC, M4A, OGG, WMA, AIFF or ALAC file under `songs`, and produce mono output:
 
 - `ConvertToAAC.bat` – converts audio to AAC format
 - `ConvertToOpusMono.bat` – converts audio to Opus format
+- `DirToText.bat` – runs both conversions, then rebuilds `audio_paths.txt` from all the `.opus` and `.aac` files
 
 ## Speed-related stuttering (fixed 2026-12-14)
 
