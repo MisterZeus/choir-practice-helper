@@ -985,15 +985,15 @@ const GRAIN_DURATION_FAST_SPEED = 1.5
 const GRAIN_OVERLAP_RATIO = 8 / 3
 const GRAIN_PERIOD_JITTER_RATIO = 0.6
 const GRAIN_POSITION_JITTER_MS = 8
-// A long lookahead rides out main-thread pauses (much longer on phones). It delays nothing audible: volume, pan and mute
-// act after the grains, and stopping cancels grains that are already scheduled.
+// A long lookahead rides out main-thread pauses (much longer on phones).
+// It delays nothing audible: volume, pan and mute act after the grains,
+// and stopping cancels grains that are already scheduled.
 const GRAIN_SCHEDULE_LOOKAHEAD_MS = 750
 const GRAIN_SCHEDULE_INTERVAL_MS = 25
-// After a late timer, the next grain starts at least this far ahead, so that it is still in the future by the time the
-// audio thread renders it (phones render in larger blocks; see `getGrainRecoveryLeadSeconds`).
+// After a late timer, the next grain starts at least this far ahead,
+// so that it is still in the future by the time the audio thread renders it
+// (phones render in larger blocks; see `getGrainRecoveryLeadSeconds`).
 const GRAIN_MIN_RECOVERY_LEAD_MS = 40
-const GRAIN_DIAGNOSTIC_INTERVAL_MS = 10000
-const GRAIN_WARNING_INTERVAL_MS = 5000
 const GRAIN_ENVELOPE_STEPS = 32
 const GRAIN_ENVELOPE_CURVE = Float32Array.from(
     { length: GRAIN_ENVELOPE_STEPS },
@@ -1084,7 +1084,6 @@ class GranularEngine {
         this.grainDuration = getGrainDurationSeconds(1)
         this.grainPeriod = this.grainDuration / GRAIN_OVERLAP_RATIO
         this.sources = new Set()
-        this.diagnostics = null
     }
 
     start(startPlayhead, speed, startContextTime) {
@@ -1095,23 +1094,6 @@ class GranularEngine {
         this.grainPeriod = this.grainDuration / GRAIN_OVERLAP_RATIO
         this.startContextTime = startContextTime
         this.nextGrainTime = startContextTime
-        this.diagnostics = {
-            grains: 0,
-            lateBatches: 0,
-            maxLateness: 0,
-            nextReport: startContextTime + GRAIN_DIAGNOSTIC_INTERVAL_MS / 1000,
-            nextWarning: 0,
-        }
-        console.debug('Granular playback started', {
-            speed, startPlayhead, tracks: trackBuffers.length,
-            sampleRate: this.audioContext.sampleRate,
-            grainDurationMs: this.grainDuration * 1000,
-            grainPeriodMs: this.grainPeriod * 1000,
-            lookaheadSeconds: GRAIN_SCHEDULE_LOOKAHEAD_MS / 1000,
-            intervalMs: GRAIN_SCHEDULE_INTERVAL_MS,
-            recoveryLeadSeconds: getGrainRecoveryLeadSeconds(this.audioContext),
-            workerTimer: Boolean(grainTimer.getWorker()),
-        })
         this.scheduleAheadLoop()
     }
 
@@ -1127,49 +1109,15 @@ class GranularEngine {
             }
         })
         this.sources.clear()
-        if (this.diagnostics) {
-            console.debug('Granular playback stopped', {
-                speed: this.speed,
-                grains: this.diagnostics.grains,
-                lateBatches: this.diagnostics.lateBatches,
-                maxLatenessSeconds: this.diagnostics.maxLateness,
-            })
-            this.diagnostics = null
-        }
     }
 
     scheduleAheadLoop = () => {
-        const diagnostics = this.diagnostics
         const duration = getTrackDuration()
         const now = this.audioContext.currentTime
 
+        // After a late timer, skip the stale grains and resume just ahead of now.
         if (this.nextGrainTime < now) {
-            const lateness = now - this.nextGrainTime
-            diagnostics.lateBatches += 1
-            diagnostics.maxLateness = Math.max(diagnostics.maxLateness, lateness)
-            if (now >= diagnostics.nextWarning) {
-                console.warn('Granular scheduler fell behind; skipping stale grains', {
-                    speed: this.speed,
-                    latenessSeconds: lateness,
-                    lateBatches: diagnostics.lateBatches,
-                    activeSources: this.sources.size,
-                    contextState: this.audioContext.state,
-                })
-                diagnostics.nextWarning = now + GRAIN_WARNING_INTERVAL_MS / 1000
-            }
             this.nextGrainTime = now + getGrainRecoveryLeadSeconds(this.audioContext)
-        }
-
-        if (now >= diagnostics.nextReport) {
-            console.debug('Granular scheduler status', {
-                speed: this.speed,
-                grains: diagnostics.grains,
-                lateBatches: diagnostics.lateBatches,
-                maxLatenessSeconds: diagnostics.maxLateness,
-                activeSources: this.sources.size,
-                contextState: this.audioContext.state,
-            })
-            diagnostics.nextReport = now + GRAIN_DIAGNOSTIC_INTERVAL_MS / 1000
         }
 
         while (this.nextGrainTime < now + GRAIN_SCHEDULE_LOOKAHEAD_MS / 1000) {
@@ -1183,7 +1131,6 @@ class GranularEngine {
             // When looping, the grains keep coming and read the song again from its start.
             const bufferPosition = duration > 0 && isLooping ? elapsedPosition % duration : elapsedPosition
             this.scheduleGrain(this.nextGrainTime, bufferPosition)
-            diagnostics.grains += 1
             this.nextGrainTime += this.grainPeriod * (1 + (Math.random() - 0.5) * GRAIN_PERIOD_JITTER_RATIO)
         }
 
