@@ -41,60 +41,62 @@
                 </select>
             </div>
             <section id="normalSongControls">
-            <p id="audioStatus" aria-live="polite"></p>
-            <div id="audioOutputContainer" hidden></div>
+                <p id="audioStatus" aria-live="polite"></p>
+                <div id="audioOutputContainer" hidden></div>
 
-            <div>
-                <button type="button" id="stop" disabled
-                    aria-label="Stop playback">
-                    <span aria-hidden="true">⏹️</span>
-                </button>
-                <button type="button" id="playPause" aria-label="Play audio">
-                    <span aria-hidden="true">▶️</span>
-                </button>
-                <button type="button" id="rewind" disabled
-                    aria-label="Rewind 5 seconds">
-                    <span aria-hidden="true">⏪</span>
-                </button>
-                <button type="button" id="fastForward" disabled
-                    aria-label="Fast forward 5 seconds">
-                    <span aria-hidden="true">⏩</span>
-                </button>
-            </div>
-            <div id="trackProgressContainer" hidden>
-                <input id="trackProgress" title="Track Progress" type="range"
-                    aria-label="Track progress" min="0" max="100" step="0.1"
-                    value="0">
-                <span id="progressLabel">0:00 / 0:00</span>
-                <button type="button" id="loopToggle" aria-label="Loop song"
-                    aria-pressed="false" title="Loop song">🔁</button>
-            </div>
-            <div id="speedContainer" hidden>
-                <input id="speedControl" title="Playback Speed" type="range"
-                    aria-label="Playback speed" min="0.6" max="2" value="1"
-                    step="0.2">
-                <span id="speedLabel" aria-live="polite">1.0x</span>
-            </div>
-            <div id="trackVolumes"></div>
-            <div id="backingVolumeControl" hidden aria-disabled="true">
-                <label for="backingVolume">Backing Volumes: </label>
-                <input title="Backing Volume" aria-label="Backing volume"
-                    id="backingVolume" type="range" class="volume" min="0"
-                    max="1" value="0.20" step="0.05" disabled>
-            </div>
-            <p><b>Use 🎧 for the best panning (left/right) experience!</b></p>
-            <div id="panningControls"></div>
-            <div id="panPresets" hidden>
-                <button type="button" id="presetChoirStereo"
-                    aria-label="Choir stereo preset"
-                    title="Choir stereo preset">BTAS</button>
-                <button type="button" id="presetFullMono"
-                    aria-label="Full mono preset"
-                    title="Full mono preset">⚖️</button>
-                <button type="button" id="presetLeaderStereo"
-                    aria-label="Leader stereo preset"
-                    title="Leader stereo preset">SATB</button>
-            </div>
+                <div>
+                    <button type="button" id="stop" disabled
+                        aria-label="Stop playback">
+                        <span aria-hidden="true">⏹️</span>
+                    </button>
+                    <button type="button" id="playPause"
+                        aria-label="Play audio">
+                        <span aria-hidden="true">▶️</span>
+                    </button>
+                    <button type="button" id="rewind" disabled
+                        aria-label="Rewind 5 seconds">
+                        <span aria-hidden="true">⏪</span>
+                    </button>
+                    <button type="button" id="fastForward" disabled
+                        aria-label="Fast forward 5 seconds">
+                        <span aria-hidden="true">⏩</span>
+                    </button>
+                </div>
+                <div id="trackProgressContainer" hidden>
+                    <input id="trackProgress" title="Track Progress"
+                        type="range" aria-label="Track progress" min="0"
+                        max="100" step="0.1" value="0">
+                    <span id="progressLabel">0:00 / 0:00</span>
+                    <button type="button" id="loopToggle" aria-label="Loop song"
+                        aria-pressed="false" title="Loop song">🔁</button>
+                </div>
+                <div id="speedContainer" hidden>
+                    <input id="speedControl" title="Playback Speed" type="range"
+                        aria-label="Playback speed" min="0.6" max="2" value="1"
+                        step="0.2">
+                    <span id="speedLabel" aria-live="polite">1.0x</span>
+                </div>
+                <div id="trackVolumes"></div>
+                <div id="backingVolumeControl" hidden aria-disabled="true">
+                    <label for="backingVolume">Backing Volumes: </label>
+                    <input title="Backing Volume" aria-label="Backing volume"
+                        id="backingVolume" type="range" class="volume" min="0"
+                        max="1" value="0.20" step="0.05" disabled>
+                </div>
+                <p><b>Use 🎧 for the best panning (left/right) experience!</b>
+                </p>
+                <div id="panningControls"></div>
+                <div id="panPresets" hidden>
+                    <button type="button" id="presetChoirStereo"
+                        aria-label="Choir stereo preset"
+                        title="Choir stereo preset">BTAS</button>
+                    <button type="button" id="presetFullMono"
+                        aria-label="Full mono preset"
+                        title="Full mono preset">⚖️</button>
+                    <button type="button" id="presetLeaderStereo"
+                        aria-label="Leader stereo preset"
+                        title="Leader stereo preset">SATB</button>
+                </div>
             </section>
         </main>
         <aside>
