@@ -43,8 +43,8 @@ flowchart LR
     MEDIA --> OUT
 
     CLOCK["AudioContext.currentTime"] -. "playhead clock" .-> JS["Playback control / synchronization"]
-    JS -. "play, pause, position, speed" .-> MEDIA
-    MEDIA -. "play, pause, timeupdate events" .-> JS
+    JS -. "load WAV, play, pause" .-> MEDIA
+    MEDIA -. "play, pause, error events" .-> JS
     JS -. "metadata, position, action handlers" .-> SESSION["Media Session / OS controls"]
     SESSION -. "user actions" .-> JS
 ```
@@ -53,6 +53,6 @@ Solid arrows show audio data or playback output; dashed arrows show control and 
 
 - Each voice file is fetched and decoded into its own `AudioBuffer`. At 1.0x, one `AudioBufferSourceNode` per voice connects directly to that voice's volume `GainNode`.
 - At other speeds, the normal granular engine repeatedly creates short `AudioBufferSourceNode` grains. Each grain passes through its own envelope `GainNode` before the voice's volume `GainNode`.
-- The generated WAV is played separately by the hidden `<audio>` element. It is **not** connected to the Web Audio mixer; its near-silent tone helps mobile browsers expose media controls. It always plays at 1x and loops, free-running; the Media Session position state carries the song's position and speed.
+- The generated WAV is played separately by the hidden `<audio>` element. It is **not** connected to the Web Audio mixer; its near-silent tone helps mobile browsers expose media controls. The WAV is as long as the song; until the song is decoded, a 1-second placeholder is used so that `play()` can still run inside the user's tap. It always plays at 1x and loops, free-running; the Media Session position state carries the song's position and speed.
 - The five panners feed one shared mix-fade `GainNode`, which feeds the Web Audio destination. Before pausing, seeking or restarting stops the sources, it ramps the mix down over about 15 ms, and it ramps back up over about 10 ms whenever playback starts, so stopping mid-waveform does not click. The browser combines the Web Audio output with the separate audio-element output for the device.
 - When looping, direct sources are started with `loop = true` and the granular engine wraps its read position around the end of the song, so the song repeats without a gap. The playhead wraps with it. Turning looping on or off during playback restarts the sources at the same position.
