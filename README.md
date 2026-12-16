@@ -10,6 +10,10 @@ Mixing stays in Web Audio, so all voices start together with sample accuracy. Al
 
 For speed-related audio problems, the browser console includes granular playback start, periodic status and stop diagnostics (debug level), and warnings when scheduling falls behind. A delayed scheduler skips stale grains to resynchronize, but severe timer throttling can still cause audible gaps.
 
+## License
+
+The code is available under the [MIT License](LICENSE). The license does not cover the audio in the `songs` folder or the Brighton Swing Choir logo, which are copyright Brighton Swing Choir, all rights reserved.
+
 ## How to use this tool for your own choir
 
 Follow these simple steps to create your own version:
