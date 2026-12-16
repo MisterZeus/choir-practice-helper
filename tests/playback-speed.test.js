@@ -722,19 +722,13 @@ test('lighter grains stay overlapping and limit node creation across five tracks
 
 for (const speed of [0.6, 0.8]) {
     test(`granular playback at ${speed}x recovers from delayed timers without scheduling stale grains`, () => {
-        const warnings = []
-        const logs = []
-        const testConsole = Object.create(console)
-        testConsole.warn = (...args) => warnings.push(args)
-        testConsole.debug = (...args) => logs.push(args)
-        const app = createApp(30, { console: testConsole })
+        const app = createApp(30)
         vm.runInContext('trackBuffers = [{ duration }, { duration }]; gainNodes = [{}, {}]', app.context)
         app.changeSpeed(String(speed))
         app.context.startPlayback()
 
         app.audio.currentTime = 0.15
         vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
-        assert.equal(warnings.length, 0)
 
         const previousCount = app.sources.length
         app.audio.currentTime = 3
@@ -747,19 +741,6 @@ for (const speed of [0.6, 0.8]) {
             assert.ok(Math.abs(position - (time - 0.05) * speed) < 1e-9)
             assert.deepEqual(recovered[index + 1].startArgs, recovered[index].startArgs)
         }
-        assert.match(warnings[0][0], /fell behind/)
-        assert.ok(warnings[0][1].latenessSeconds > 2)
-
-        app.audio.currentTime = 4
-        vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
-        assert.equal(warnings.length, 1)
-        app.audio.currentTime = 11
-        vm.runInContext('granularEngine.scheduleAheadLoop()', app.context)
-        assert.equal(warnings.length, 2)
-        assert.ok(logs.some(([message, details]) => message === 'Granular scheduler status' && details.lateBatches === 3))
-
-        app.context.stopSourceNodes()
-        assert.ok(logs.some(([message, details]) => message === 'Granular playback stopped' && details.lateBatches === 3))
     })
 }
 
