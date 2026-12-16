@@ -19,3 +19,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Scope of this license
+
+The MIT License above applies only to the source code in this repository
+(e.g. HTML, CSS, JavaScript, tests and scripts).
+
+It does NOT apply to the audio recordings in the songs/ directory or to the
+Brighton Swing Choir logo (bsclogo_216x216.png). These are copyright
+Brighton Swing Choir, all rights reserved, and are included only so the app
+can be used by choir members to practise. They may not be copied,
+redistributed or reused without permission from Brighton Swing Choir.
