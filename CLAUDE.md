@@ -35,7 +35,7 @@ There is no lint or build step. CI (`.github/workflows/test.yml`) runs the tests
 
 ## Tests
 
-Tests load `script.js` into a `node:vm` context with hand-rolled fakes for `document`, `AudioContext`, `fetch`, etc. (each test file has its own `createApp()` harness). Top-level names in `script.js` are reached via `vm.runInContext('<expr>', app.context)`. So renaming top-level variables/functions or using new browser APIs at load time will usually need matching changes to the fakes. `content-security-policy.test.js` checks that the GoatCounter script's SRI hash in `index.html` is also allowed in the CSP `script-src`. Update both together.
+Tests load `script.js` into a `node:vm` context with hand-rolled fakes for `document`, `AudioContext`, `fetch`, etc. (each test file has its own `createApp()` harness). Top-level names in `script.js` are reached via `vm.runInContext('<expr>', app.context)`. So renaming top-level variables/functions or using new browser APIs at load time will usually need matching changes to the fakes. `content-security-policy.test.js` checks that the GoatCounter `<script>` in `index.html` (a pinned `gc.zgo.at/count*.js`) has an `integrity` hash and `crossorigin="anonymous"`, and that the CSP `script-src` allows the host `https://gc.zgo.at`. When bumping the GoatCounter version, update the `src` and `integrity` together.
 
 ## Notes
 
