@@ -14,7 +14,8 @@ function deferred() {
     return { promise, resolve, reject }
 }
 
-function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.opus', { canPlayOpus = true } = {}) {
+function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.opus', { canPlayOpus = true, playbackSampleRate } = {}) {
+    const decodingContexts = []
     const downloads = []
     const decodes = []
     const element = { value: '1', addEventListener() { }, appendChild() { }, setAttribute() { } }
@@ -24,6 +25,9 @@ function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.o
         addEventListener() { },
     }
     class OfflineAudioContext {
+        constructor(numberOfChannels, length, sampleRate) {
+            decodingContexts.push({ numberOfChannels, length, sampleRate })
+        }
         decodeAudioData(data) {
             const operation = deferred()
             decodes.push({ data, ...operation })
@@ -35,6 +39,7 @@ function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.o
         window: {
             location: { search: '', href: 'https://example.test/' },
             OfflineAudioContext,
+            ...(playbackSampleRate ? { AudioContext: class { constructor() { this.sampleRate = playbackSampleRate } } } : {}),
         },
         navigator: { platform: '', userAgent: '' },
         URLSearchParams,
@@ -54,7 +59,7 @@ function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.o
     })
     const source = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8')
     vm.runInContext(source, context)
-    return { context, downloads, decodes }
+    return { context, downloads, decodes, decodingContexts }
 }
 
 function finishDownload(download) {
@@ -93,6 +98,16 @@ test('downloads concurrently, decodes as each finishes, and preserves track orde
     assert.deepEqual(Array.from(await result), ['soprano', 'alto', 'tenor'])
     assert.deepEqual(Array.from(await sharedResult), ['soprano', 'alto', 'tenor'])
     assert.equal(downloads.length, 3)
+})
+
+test('decodes at the playback sample rate, or 48 kHz when it is unknown', async () => {
+    for (const [playbackSampleRate, expected] of [[44100, 44100], [undefined, 48000]]) {
+        const { context, downloads, decodingContexts } = createApp(undefined, { playbackSampleRate })
+        context.preloadSongAudioBuffers('Test')
+        await tick()
+        assert.ok(downloads.length > 0)
+        assert.deepEqual(decodingContexts.map(({ sampleRate }) => sampleRate), [expected])
+    }
 })
 
 test('waits for other decodes on failure and reuses downloaded blobs on retry', async () => {
@@ -156,21 +171,21 @@ async function finishLoad(app, folder) {
     return result
 }
 
-test('decoded cache evicts oldest songs at 12 tracks and reuses compressed files', async () => {
-    const app = createApp(songPaths(4, 4))
-    for (let song = 0; song < 3; song += 1) {
+test('decoded cache evicts oldest songs at 8 tracks and reuses compressed files', async () => {
+    const app = createApp(songPaths(3, 4))
+    for (let song = 0; song < 2; song += 1) {
         await finishLoad(app, `Song${song}`)
     }
     await app.context.preloadSongAudioBuffers('Song0')
-    await finishLoad(app, 'Song3')
+    await finishLoad(app, 'Song2')
     assert.deepEqual(Array.from(vm.runInContext('decodedAudioBufferCache.keys()', app.context)), [
-        'Song1|.opus', 'Song2|.opus', 'Song3|.opus',
+        'Song1|.opus', 'Song2|.opus',
     ])
-    assert.equal(vm.runInContext('Array.from(decodedAudioBufferCache.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 12)
+    assert.equal(vm.runInContext('Array.from(decodedAudioBufferCache.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 8)
 
     await finishLoad(app, 'Song0')
-    assert.equal(app.downloads.length, 16)
-    assert.equal(app.decodes.length, 20)
+    assert.equal(app.downloads.length, 12)
+    assert.equal(app.decodes.length, 16)
 })
 
 test('compressed cache evicts oldest songs at 40 files even after cache hits', async () => {
@@ -202,7 +217,7 @@ test('concurrent loads evict enough oldest songs without duplicating pending wor
     await tick()
     assert.equal(app.downloads.length, 19)
     assert.deepEqual(Array.from(vm.runInContext('decodedAudioBufferCache.keys()', app.context)), [
-        'Song2|.opus', 'Song3|.opus',
+        'Song3|.opus',
     ])
 
     const shared = app.context.preloadSongAudioBuffers('Song0')
@@ -213,7 +228,7 @@ test('concurrent loads evict enough oldest songs without duplicating pending wor
     app.decodes.forEach(({ resolve }) => resolve('decoded'))
     await Promise.all([...loads, shared])
     assert.equal(vm.runInContext("decodedAudioBufferCache.has('Song0|.opus')", app.context), false)
-    assert.equal(vm.runInContext('Array.from(decodedAudioBufferCache.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 11)
+    assert.equal(vm.runInContext('Array.from(decodedAudioBufferCache.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 7)
 })
 
 test('oversized decoded songs share in-flight work without exceeding the cache limit', async () => {

@@ -210,7 +210,9 @@ async function readAudioPaths() {
 
 const audioPathsPromise = readAudioPaths()
 const MAX_COMPRESSED_AUDIO_FILES = 40
-const MAX_DECODED_AUDIO_TRACKS = 12
+// Decoded audio is uncompressed (4 bytes per sample: about 33 MB for a 3-minute voice at 48 kHz), so this is kept to
+// what the largest song needs (7 voices) plus a little, rather than several songs' worth, to stay light on phones.
+const MAX_DECODED_AUDIO_TRACKS = 8
 const songAudioBufferPrefetches = new Map()
 const decodedAudioBufferCache = new Map()
 const pendingAudioPrefetches = new Map()
@@ -444,6 +446,19 @@ function clearSilentTrack() {
 
 let decodingAudioContext
 
+// The rate the tracks are played at. Decoding at that rate means the audio is converted at most once (while
+// decoding) instead of twice (to a fixed rate, then again to the device's rate at every playback). An AudioContext
+// can be created without a user gesture: it then starts suspended, and playPause() resumes it.
+const FALLBACK_SAMPLE_RATE = 48000
+
+function getPlaybackSampleRate() {
+    try {
+        return getSharedAudioContext().sampleRate || FALLBACK_SAMPLE_RATE
+    } catch (error) {
+        return FALLBACK_SAMPLE_RATE
+    }
+}
+
 // OfflineAudioContext can decode without a user gesture, unlike a real AudioContext.
 function getDecodingAudioContext() {
     const OfflineAudioContextClass = window.OfflineAudioContext || window.webkitOfflineAudioContext
@@ -452,7 +467,7 @@ function getDecodingAudioContext() {
     }
 
     if (!decodingAudioContext) {
-        decodingAudioContext = new OfflineAudioContextClass(1, 1, 44100)
+        decodingAudioContext = new OfflineAudioContextClass(1, 1, getPlaybackSampleRate())
     }
 
     return decodingAudioContext
