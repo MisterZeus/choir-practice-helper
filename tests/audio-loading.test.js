@@ -171,21 +171,19 @@ async function finishLoad(app, folder) {
     return result
 }
 
-test('decoded cache evicts oldest songs at 8 tracks and reuses compressed files', async () => {
-    const app = createApp(songPaths(3, 4))
-    for (let song = 0; song < 2; song += 1) {
-        await finishLoad(app, `Song${song}`)
-    }
-    await app.context.preloadSongAudioBuffers('Song0')
-    await finishLoad(app, 'Song2')
-    assert.deepEqual(Array.from(vm.runInContext('decodedAudioBufferCache.keys()', app.context)), [
-        'Song1|.opus', 'Song2|.opus',
-    ])
-    assert.equal(vm.runInContext('Array.from(decodedAudioBufferCache.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 8)
+test('keeps only the latest song decoded and decodes others again from the cached compressed files', async () => {
+    const app = createApp(songPaths(2, 4))
+    await finishLoad(app, 'Song0')
+    await finishLoad(app, 'Song1')
+    assert.deepEqual(Array.from(vm.runInContext('decodedAudioBufferCache.keys()', app.context)), ['Song1|.opus'])
+
+    await app.context.preloadSongAudioBuffers('Song1')
+    assert.equal(app.decodes.length, 8)
 
     await finishLoad(app, 'Song0')
-    assert.equal(app.downloads.length, 12)
-    assert.equal(app.decodes.length, 16)
+    assert.deepEqual(Array.from(vm.runInContext('decodedAudioBufferCache.keys()', app.context)), ['Song0|.opus'])
+    assert.equal(app.downloads.length, 8)
+    assert.equal(app.decodes.length, 12)
 })
 
 test('compressed cache evicts oldest songs at 40 files even after cache hits', async () => {
@@ -206,7 +204,7 @@ test('compressed cache evicts oldest songs at 40 files even after cache hits', a
     await Promise.all(await retry)
 })
 
-test('concurrent loads evict enough oldest songs without duplicating pending work', async () => {
+test('concurrent loads keep only the latest song decoded without duplicating pending work', async () => {
     const audioPaths = [
         ...Array.from({ length: 3 }, (_, song) =>
             Array.from({ length: 4 }, (_, track) => `Song${song}/track${track}.opus`).join('\n')),
@@ -231,13 +229,13 @@ test('concurrent loads evict enough oldest songs without duplicating pending wor
     assert.equal(vm.runInContext('Array.from(decodedAudioBufferCache.values()).reduce((sum, entry) => sum + entry.count, 0)', app.context), 7)
 })
 
-test('oversized decoded songs share in-flight work without exceeding the cache limit', async () => {
+test('a song with many voices is kept decoded and shares in-flight work', async () => {
     const app = createApp(songPaths(1, 13))
     const first = app.context.preloadSongAudioBuffers('Song0')
     const second = app.context.preloadSongAudioBuffers('Song0')
     await tick()
     assert.equal(app.downloads.length, 13)
-    assert.equal(vm.runInContext('decodedAudioBufferCache.size', app.context), 0)
+    assert.deepEqual(Array.from(vm.runInContext('decodedAudioBufferCache.keys()', app.context)), ['Song0|.opus'])
     app.downloads.forEach(finishDownload)
     await tick()
     assert.equal(app.decodes.length, 13)
@@ -245,9 +243,9 @@ test('oversized decoded songs share in-flight work without exceeding the cache l
     assert.equal((await first).length, 13)
     assert.equal((await second).length, 13)
 
-    await finishLoad(app, 'Song0')
+    await app.context.preloadSongAudioBuffers('Song0')
     assert.equal(app.downloads.length, 13)
-    assert.equal(app.decodes.length, 26)
+    assert.equal(app.decodes.length, 13)
 })
 
 test('oversized compressed songs share in-flight downloads but are not retained', async () => {
