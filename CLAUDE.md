@@ -29,7 +29,7 @@ There is no lint or build step. CI (`.github/workflows/test.yml`) runs the tests
 
 **Media Session / background playback.** A hidden `<audio>` element plays a generated near-silent 30 Hz WAV (a Blob URL; pure silence is ignored by Firefox Android). It is *not* connected to the Web Audio graph. It exists only so mobile OSes show lock-screen controls and keep playback alive, and it follows play/pause only: it always plays at 1x and loops, free-running (setting its `playbackRate` to the song speed made Firefox Android stutter). The lock-screen position and speed come from `navigator.mediaSession.setPositionState`. `AudioContext.currentTime` is the source of truth for the playhead.
 
-**Caching.** Compressed downloads (≤40 files) and decoded buffers (≤12 tracks) are cached per song with oldest-song eviction (`cacheSongAudio`).
+**Caching.** Compressed downloads (≤40 files) are cached per song with oldest-song eviction (`cacheSongAudio`). Only the latest song asked for is kept decoded (`keepOnlyDecodedSong`), at the playback `AudioContext` sample rate; picking another song decodes it again from the cached compressed files.
 
 **State.** Selected song is in the URL (`?s=<folder name>`, via `history.replaceState`), and the last song picked is saved for visits without `?s=`. Other settings persist in `localStorage` under one key (`saveSettings`/`loadSavedSettings`). Volume, mute and pan are saved per voice name (not per song), so they carry over to every song with that voice. `applySavedMix()` rebuilds a song's mix in layers: pan preset, then hero voice, then per-voice values, then mutes. A pan preset, the hero button or the backing slider clears the per-voice values it replaces.
 

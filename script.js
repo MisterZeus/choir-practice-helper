@@ -210,11 +210,21 @@ async function readAudioPaths() {
 
 const audioPathsPromise = readAudioPaths()
 const MAX_COMPRESSED_AUDIO_FILES = 40
-const MAX_DECODED_AUDIO_TRACKS = 12
 const songAudioBufferPrefetches = new Map()
 const decodedAudioBufferCache = new Map()
 const pendingAudioPrefetches = new Map()
 const pendingAudioDecodes = new Map()
+
+// Decoded audio is uncompressed (4 bytes per sample: about 33 MB for a 3-minute voice at 48 kHz; the largest song,
+// 7 voices, is about 240 MB), while its compressed files are only a few MB. So only the latest song asked for is kept
+// decoded. Picking another song decodes it again from its cached compressed files, which takes a second or a few.
+function keepOnlyDecodedSong(cacheKey, entry) {
+    if (entry.count === 0) {
+        return
+    }
+    decodedAudioBufferCache.clear()
+    decodedAudioBufferCache.set(cacheKey, entry)
+}
 
 function cacheSongAudio(cache, cacheKey, entry, limit) {
     if (entry.count === 0 || entry.count > limit) {
@@ -444,6 +454,19 @@ function clearSilentTrack() {
 
 let decodingAudioContext
 
+// The rate the tracks are played at. Decoding at that rate means the audio is converted at most once (while
+// decoding) instead of twice (to a fixed rate, then again to the device's rate at every playback). An AudioContext
+// can be created without a user gesture: it then starts suspended, and playPause() resumes it.
+const FALLBACK_SAMPLE_RATE = 48000
+
+function getPlaybackSampleRate() {
+    try {
+        return getSharedAudioContext().sampleRate || FALLBACK_SAMPLE_RATE
+    } catch (error) {
+        return FALLBACK_SAMPLE_RATE
+    }
+}
+
 // OfflineAudioContext can decode without a user gesture, unlike a real AudioContext.
 function getDecodingAudioContext() {
     const OfflineAudioContextClass = window.OfflineAudioContext || window.webkitOfflineAudioContext
@@ -452,7 +475,7 @@ function getDecodingAudioContext() {
     }
 
     if (!decodingAudioContext) {
-        decodingAudioContext = new OfflineAudioContextClass(1, 1, 44100)
+        decodingAudioContext = new OfflineAudioContextClass(1, 1, getPlaybackSampleRate())
     }
 
     return decodingAudioContext
@@ -553,7 +576,7 @@ async function preloadSongAudioBuffers(folder) {
         throw error
     })
     pendingAudioDecodes.set(cacheKey, entry)
-    cacheSongAudio(decodedAudioBufferCache, cacheKey, entry, MAX_DECODED_AUDIO_TRACKS)
+    keepOnlyDecodedSong(cacheKey, entry)
     const clearPending = () => {
         if (pendingAudioDecodes.get(cacheKey) === entry) {
             pendingAudioDecodes.delete(cacheKey)
