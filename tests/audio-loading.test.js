@@ -340,3 +340,13 @@ test('a failed download does not switch formats', async () => {
     assert.equal(decodes.length, 0)
     assert.equal(vm.runInContext('audioFileExtension', context), '.opus')
 })
+
+test('describes pan positions in words for screen readers', () => {
+    const { context } = createApp()
+    const describe = (value) => vm.runInContext(`describePan(${JSON.stringify(value)})`, context)
+    assert.equal(describe('-1'), '100% left')
+    assert.equal(describe('-0.33'), '33% left')
+    assert.equal(describe('0'), 'centre')
+    assert.equal(describe('-0.004'), 'centre')
+    assert.equal(describe('0.5'), '50% right')
+})
