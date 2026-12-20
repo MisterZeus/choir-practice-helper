@@ -82,7 +82,7 @@ The page counts visits with GoatCounter, reporting to the original author's acco
 
 ## For more technical help
 
-The app caches up to 12 decoded tracks and 40 compressed audio files, evicting the oldest songs as needed. A song larger than a cache limit is played without retaining it in that cache. Currently playing and in-flight audio may temporarily use additional memory.
+The app keeps only the current song decoded (uncompressed audio is about 33 MB per 3-minute voice), and caches up to 40 compressed audio files, evicting the oldest songs as needed. Switching back to an earlier song decodes it again from its cached compressed files, without downloading them again. A song with more than 40 files is played without retaining it in the compressed cache. Currently playing and in-flight audio may temporarily use additional memory.
 
 If you need help converting audio files to the right format, the `songs` folder contains these Windows helper scripts. They need [ffmpeg](https://ffmpeg.org/) (`winget install ffmpeg`), convert every MP3, WAV, FLAC, M4A, OGG, WMA, AIFF or ALAC file under `songs`, and produce mono output:
 
