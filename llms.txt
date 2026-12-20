@@ -1,0 +1,16 @@
+# Choir Practice Helper
+
+> A free voice mixer for choir singers. Practise your part with adjustable volume, stereo panning, speed and looping for each voice. It runs in the browser with no sign-up.
+
+Each song is a set of separate voice-part recordings (soprano, alto, tenor, bass and similar). The singer can turn their own part up or down, pan voices left and right, slow the song down and loop a section. All voices stay in sync. On supported browsers and devices, playback controls also appear in the system media controls, such as a phone's lock screen.
+
+The songs on this site are Brighton Swing Choir's; that audio is copyright Brighton Swing Choir, all rights reserved. The code is MIT-licensed, and any choir can fork the repository and add their own songs, following the steps in the README.
+
+## Links
+
+- [Choir Practice Helper](https://greeky.org/choir-practice-helper/): The app itself.
+- [Source code and setup guide](https://github.com/MisterZeus/choir-practice-helper): How to make a copy for your own choir.
+
+## Optional
+
+- [Greeky's other tools](https://greeky.org/llms.txt)
