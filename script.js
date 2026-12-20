@@ -210,13 +210,21 @@ async function readAudioPaths() {
 
 const audioPathsPromise = readAudioPaths()
 const MAX_COMPRESSED_AUDIO_FILES = 40
-// Decoded audio is uncompressed (4 bytes per sample: about 33 MB for a 3-minute voice at 48 kHz), so this is kept to
-// what the largest song needs (7 voices) plus a little, rather than several songs' worth, to stay light on phones.
-const MAX_DECODED_AUDIO_TRACKS = 8
 const songAudioBufferPrefetches = new Map()
 const decodedAudioBufferCache = new Map()
 const pendingAudioPrefetches = new Map()
 const pendingAudioDecodes = new Map()
+
+// Decoded audio is uncompressed (4 bytes per sample: about 33 MB for a 3-minute voice at 48 kHz; the largest song,
+// 7 voices, is about 240 MB), while its compressed files are only a few MB. So only the latest song asked for is kept
+// decoded. Picking another song decodes it again from its cached compressed files, which takes a second or a few.
+function keepOnlyDecodedSong(cacheKey, entry) {
+    if (entry.count === 0) {
+        return
+    }
+    decodedAudioBufferCache.clear()
+    decodedAudioBufferCache.set(cacheKey, entry)
+}
 
 function cacheSongAudio(cache, cacheKey, entry, limit) {
     if (entry.count === 0 || entry.count > limit) {
@@ -548,7 +556,7 @@ async function preloadSongAudioBuffers(folder) {
         throw error
     })
     pendingAudioDecodes.set(cacheKey, entry)
-    cacheSongAudio(decodedAudioBufferCache, cacheKey, entry, MAX_DECODED_AUDIO_TRACKS)
+    keepOnlyDecodedSong(cacheKey, entry)
     const clearPending = () => {
         if (pendingAudioDecodes.get(cacheKey) === entry) {
             pendingAudioDecodes.delete(cacheKey)
