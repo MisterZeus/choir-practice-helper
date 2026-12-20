@@ -483,6 +483,26 @@ function switchToAacFallback(error) {
     }
 }
 
+// A song's voice files can differ in length by a second or more (each part ends with its own release or tail). The
+// voices start together, so the shorter ones are padded with silence at the end to the longest. Then a looping
+// source (`loop = true`) wraps every voice at the same point, instead of each at its own length, which pulled the
+// voices further out of step on every pass, and the song no longer stops when the first voice runs out.
+function padBuffersToSameLength(context, buffers) {
+    const isAudioBuffer = (buffer) => buffer && typeof buffer.getChannelData === 'function'
+    const length = Math.max(0, ...buffers.filter(isAudioBuffer).map((buffer) => buffer.length))
+
+    return buffers.map((buffer) => {
+        if (!isAudioBuffer(buffer) || buffer.length >= length) {
+            return buffer
+        }
+        const padded = context.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate)
+        for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+            padded.getChannelData(channel).set(buffer.getChannelData(channel))
+        }
+        return padded
+    })
+}
+
 // Decodes buffers in the background so playback can start instantly once the user presses play.
 // Subscribe via subscribeToLoadProgress(cacheKey, ...) to observe download/decode progress for a folder.
 async function preloadSongAudioBuffers(folder) {
@@ -517,12 +537,12 @@ async function preloadSongAudioBuffers(folder) {
             }
         }))
 
-        return results.map((result) => {
+        return padBuffersToSameLength(context, results.map((result) => {
             if (result.status === 'rejected') {
                 throw result.reason
             }
             return result.value
-        })
+        }))
     })().catch((error) => {
         if (decodedAudioBufferCache.get(cacheKey) === entry) {
             decodedAudioBufferCache.delete(cacheKey)
