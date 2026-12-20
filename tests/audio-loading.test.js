@@ -14,6 +14,17 @@ function deferred() {
     return { promise, resolve, reject }
 }
 
+function fakeAudioBuffer(numberOfChannels, length, sampleRate, fill = 0) {
+    const channels = Array.from({ length: numberOfChannels }, () => new Float32Array(length).fill(fill))
+    return {
+        numberOfChannels,
+        length,
+        sampleRate,
+        duration: length / sampleRate,
+        getChannelData: (channel) => channels[channel],
+    }
+}
+
 function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.opus', { canPlayOpus = true } = {}) {
     const downloads = []
     const decodes = []
@@ -24,6 +35,9 @@ function createApp(audioPaths = 'Test/soprano.opus\nTest/alto.opus\nTest/tenor.o
         addEventListener() { },
     }
     class OfflineAudioContext {
+        createBuffer(numberOfChannels, length, sampleRate) {
+            return fakeAudioBuffer(numberOfChannels, length, sampleRate)
+        }
         decodeAudioData(data) {
             const operation = deferred()
             decodes.push({ data, ...operation })
@@ -93,6 +107,33 @@ test('downloads concurrently, decodes as each finishes, and preserves track orde
     assert.deepEqual(Array.from(await result), ['soprano', 'alto', 'tenor'])
     assert.deepEqual(Array.from(await sharedResult), ['soprano', 'alto', 'tenor'])
     assert.equal(downloads.length, 3)
+})
+
+test('pads shorter voices with silence at the end to the longest voice', async () => {
+    const { context, downloads, decodes } = createApp()
+    const result = context.preloadSongAudioBuffers('Test')
+    await tick()
+    downloads.forEach(finishDownload)
+    await tick()
+
+    const soprano = fakeAudioBuffer(2, 100, 48000, 0.5)
+    const alto = fakeAudioBuffer(2, 70, 48000, 0.25)
+    const tenor = fakeAudioBuffer(2, 100, 48000, 0.75)
+    decodes[0].resolve(soprano)
+    decodes[1].resolve(alto)
+    decodes[2].resolve(tenor)
+
+    const buffers = await result
+    assert.deepEqual(Array.from(buffers, (buffer) => buffer.length), [100, 100, 100])
+    assert.equal(buffers[0], soprano)
+    assert.equal(buffers[2], tenor)
+    assert.equal(buffers[1].sampleRate, 48000)
+    assert.equal(buffers[1].numberOfChannels, 2)
+    for (let channel = 0; channel < 2; channel += 1) {
+        const data = buffers[1].getChannelData(channel)
+        assert.ok(data.subarray(0, 70).every((sample) => sample === 0.25))
+        assert.ok(data.subarray(70).every((sample) => sample === 0))
+    }
 })
 
 test('waits for other decodes on failure and reuses downloaded blobs on retry', async () => {
