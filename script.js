@@ -673,8 +673,12 @@ function createTrackControlRow(index, label, voiceName) {
     const row = document.createElement('div')
     row.className = 'trackControlRow'
 
+    // The short visible label ("S") is tied to the volume slider, so clicking it moves focus there. The slider's
+    // aria-label still gives screen readers the full name.
+    const volumeSliderId = `trackVolume-${index}`
     const labelElement = document.createElement('label')
     labelElement.textContent = label
+    labelElement.htmlFor = volumeSliderId
 
     const muteButton = document.createElement('button')
     muteButton.type = 'button'
@@ -688,6 +692,7 @@ function createTrackControlRow(index, label, voiceName) {
     })
 
     const volumeSlider = document.createElement('input')
+    volumeSlider.id = volumeSliderId
     volumeSlider.type = 'range'
     volumeSlider.title = `${voiceName} Volume`
     volumeSlider.setAttribute('aria-label', `${voiceName} volume`)
@@ -855,6 +860,21 @@ function initializePresetButtons() {
     }
 }
 
+// Says where a pan slider points ("30% left", "centre", "100% right"), so screen readers do not read "-0.3".
+function describePan(value) {
+    const pan = Math.round(parseFloat(value) * 100)
+    if (!Number.isFinite(pan) || pan === 0) {
+        return 'centre'
+    }
+    return `${Math.abs(pan)}% ${pan < 0 ? 'left' : 'right'}`
+}
+
+function showPanValue(slider) {
+    if (typeof slider.setAttribute === 'function') {
+        slider.setAttribute('aria-valuetext', describePan(slider.value))
+    }
+}
+
 function createPanningControls() {
     if (!panningControls) {
         return []
@@ -883,8 +903,10 @@ function createPanningControls() {
         slider.max = '1'
         slider.step = '0.01'
         slider.value = getOptimalVoicePanValues(getExpectedTrackCount(), true)[index]
+        showPanValue(slider)
         slider.disabled = true
         slider.addEventListener('input', (event) => {
+            showPanValue(slider)
             if (panners[index]) {
                 panners[index].pan.value = parseFloat(event.target.value)
             }
@@ -2033,6 +2055,7 @@ function updatePanningValues(...panValues) {
         const slider = panningSliders[index]
         if (slider) {
             slider.value = panValue
+            showPanValue(slider)
         }
     })
 

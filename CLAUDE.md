@@ -8,9 +8,9 @@ A static, no-build web app (served via GitHub Pages) that helps choir singers pr
 
 ## Commands
 
-- Run all tests (Node's built-in runner, no dependencies): `node --test tests/`
+- Run all tests (Node's built-in runner, no dependencies): `node --test "tests/**/*.test.js"` (a bare `tests/` folder is not accepted by Node 22)
 - Run one file: `node --test tests/playback-speed.test.js`
-- Run one test by name: `node --test --test-name-pattern="<regex>" tests/`
+- Run one test by name: `node --test --test-name-pattern="<regex>" "tests/**/*.test.js"`
 - Run the app locally: serve the repo root over HTTP (e.g. `python -m http.server`) — `fetch` of `songs/audio_paths.txt` fails from `file://`.
 
 There is no lint or build step. CI (`.github/workflows/test.yml`) runs the tests on Node 22 on every push and PR to `main`; its job is named `test`, which is the required status check on `main`.
