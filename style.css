@@ -12,6 +12,16 @@ body {
 
 #audioStatus {
     color: #666;
+    min-height: 1.2em;
+}
+
+/* These appear once a song's voices are known. Their space is kept from the start, so the page does not jump. */
+#trackProgressContainer[hidden],
+#speedContainer[hidden],
+#backingVolumeControl[hidden],
+#panPresets[hidden] {
+    display: flex !important;
+    visibility: hidden;
 }
 
 .skip-link {
@@ -45,6 +55,17 @@ div {
 #trackVolumes,
 #panningControls {
     flex-direction: column;
+}
+
+/* Room for four voices, the usual number, before the song's rows are built. */
+#trackVolumes {
+    min-height: 19.25rem;
+    justify-content: flex-start;
+}
+
+#panningControls {
+    min-height: 12.5rem;
+    justify-content: flex-start;
 }
 
 .trackControlRow,
@@ -92,6 +113,8 @@ button:active {
     transform: translateY(2px);
 }
 
+/* The play button's label says whether it is playing, so it has no aria-pressed. */
+#playPause[aria-label="Pause audio"],
 button[aria-pressed="true"] {
     background-color: #45b300;
 }
@@ -121,4 +144,15 @@ input[type="range"] {
 #backingVolumeControl[aria-disabled="true"] input {
     opacity: 0.5;
     cursor: not-allowed;
+}
+
+/* Keep the rows inside a 320px wide screen. */
+@media (max-width: 360px) {
+    button {
+        font-size: 2.5rem;
+    }
+
+    button[class="muteButton"] {
+        width: 4rem;
+    }
 }

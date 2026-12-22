@@ -527,7 +527,8 @@ test('media session reports when a song finishes naturally', () => {
     assert.equal(positions.at(-1).position, 30)
     // The play button must not keep announcing "Pause audio" once the song has finished.
     assert.equal(playPause.attributes['aria-label'], 'Play audio')
-    assert.equal(playPause.attributes['aria-pressed'], 'false')
+    // The label carries the state, so there is no aria-pressed ("Pause audio, pressed" would contradict itself).
+    assert.equal(playPause.attributes['aria-pressed'], undefined)
 })
 
 test('the progress slider announces the position as spoken text, not a percentage', () => {
