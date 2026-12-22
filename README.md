@@ -12,7 +12,7 @@ At speeds other than 1.0x, a delayed scheduler skips stale grains to resynchroni
 
 ## License
 
-The code is available under the [MIT License](LICENSE). The license does not cover the audio in the `songs` folder or the Brighton Swing Choir logo, which are copyright Brighton Swing Choir, all rights reserved.
+The code is available under the [Mozilla Public License 2.0](LICENSE). The license does not cover the audio in the `songs` folder or the Brighton Swing Choir logo, which are copyright Brighton Swing Choir, all rights reserved.
 
 ## How to use this tool for your own choir
 

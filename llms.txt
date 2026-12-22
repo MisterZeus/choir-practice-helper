@@ -4,7 +4,7 @@
 
 Each song is a set of separate voice-part recordings (soprano, alto, tenor, bass and similar). The singer can turn their own part up or down, pan voices left and right, slow the song down and loop a section. All voices stay in sync. On supported browsers and devices, playback controls also appear in the system media controls, such as a phone's lock screen.
 
-The songs on this site are Brighton Swing Choir's; that audio is copyright Brighton Swing Choir, all rights reserved. The code is MIT-licensed, and any choir can fork the repository and add their own songs, following the steps in the README.
+The songs on this site are Brighton Swing Choir's; that audio is copyright Brighton Swing Choir, all rights reserved. The code is under the Mozilla Public License 2.0, and any choir can fork the repository and add their own songs, following the steps in the README.
 
 ## Links
 
