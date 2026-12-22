@@ -125,7 +125,6 @@ function resetUiForNewSong() {
     if (playPauseButton) {
         playPauseButton.textContent = '▶️'
         playPauseButton.setAttribute('aria-label', 'Play audio')
-        playPauseButton.setAttribute('aria-pressed', 'false')
     }
     if (stopButton) {
         stopButton.disabled = true
@@ -1474,7 +1473,6 @@ function stop() {
         clearInterval(progressTimer)
         playPauseButton.textContent = '▶️'
         playPauseButton.setAttribute('aria-label', 'Play audio')
-        playPauseButton.setAttribute('aria-pressed', 'false')
         stopButton.disabled = true
         stopButton.textContent = '⏹️'
         updateTrackProgress()
@@ -1817,7 +1815,6 @@ function startPlayback() {
         isSeeking = false
         playPauseButton.textContent = '⏸️'
         playPauseButton.setAttribute('aria-label', 'Pause audio')
-        playPauseButton.setAttribute('aria-pressed', 'true')
         stopButton.disabled = false
         clearInterval(progressTimer)
         progressTimer = setInterval(updateTrackProgress, 250)
@@ -1846,7 +1843,6 @@ function pausePlayback(keepOutputPlaying = false) {
         clearInterval(progressTimer)
         playPauseButton.textContent = '▶️'
         playPauseButton.setAttribute('aria-label', 'Play audio')
-        playPauseButton.setAttribute('aria-pressed', 'false')
         void releaseWakeLock()
         updateMediaSessionPlaybackState('paused')
         updateMediaSessionPosition()
@@ -1978,7 +1974,6 @@ function updateTrackProgress() {
                 clearInterval(progressTimer)
                 playPauseButton.textContent = '▶️'
                 playPauseButton.setAttribute('aria-label', 'Play audio')
-                playPauseButton.setAttribute('aria-pressed', 'false')
                 void releaseWakeLock()
                 updateMediaSessionPlaybackState('paused')
                 updateMediaSessionPosition()
