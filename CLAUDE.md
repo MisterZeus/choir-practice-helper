@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A static, no-build web app (served via GitHub Pages) that helps choir singers practise their part by mixing per-voice audio tracks with adjustable volume, L/R panning, speed and looping. Everything lives in `index.html`, `style.css` and a single large `script.js` — no framework, no bundler, no `package.json`.
 
+The exception is `abbr-tips.js` (started by `abbr-tips-init.js`), which shows an `<abbr title>`'s explanation in a pop-up when it is tapped. It is a copy of `js/abbr-tips.js` in MisterZeus/colour-dots: keep the two identical.
+
 ## Commands
 
 - Run all tests (Node's built-in runner, no dependencies): `node --test "tests/**/*.test.js"` (a bare `tests/` folder is not accepted by Node 22)
