@@ -17,7 +17,12 @@
         <meta property="og:image:alt" content="Brighton Swing Choir logo">
         <meta name="twitter:card" content="summary">
         <meta http-equiv="Content-Security-Policy"
-            content="default-src 'self'; script-src 'self' https://gc.zgo.at; style-src 'self'; img-src 'self' data: https://greeky.goatcounter.com; connect-src 'self' https://greeky.goatcounter.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+            content="default-src 'self'; script-src 'self' https://gc.zgo.at; style-src 'self'; img-src 'self' data: https://greeky.goatcounter.com; connect-src 'self' https://greeky.report-uri.com https://greeky.goatcounter.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+        <script type="text/json" id="csp-report-uri">
+        {"keys" : ["blockedURI", "columnNumber", "disposition", "documentURI", "effectiveDirective", "lineNumber", "originalPolicy", "referrer", "sample", "sourceFile", "statusCode", "violatedDirective"],
+        "reportUri" : "https://greeky.report-uri.com/r/d/csp/enforce"}
+        </script>
+        <script src="csp-report.js"></script>
         <title>Choir Practice Helper</title>
         <link rel="stylesheet" href="style.css">
         <script defer src="script.js"></script>

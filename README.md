@@ -78,6 +78,8 @@ To edit it on GitHub, open the file, click the pencil icon, make your changes an
 
 The page counts visits with GoatCounter, reporting to the original author's account. To stop that, delete the `<script data-goatcounter=...>` tag from `index.html`, and remove the `goatcounter` addresses and the `sha384-...` hash from the `Content-Security-Policy` line near the top of the same file.
 
+The page also reports anything its `Content-Security-Policy` blocks to the original author's report-uri.com account. To stop that, delete the `csp-report-uri` block and the `<script src="csp-report.js">` tag from `index.html`, and remove `https://greeky.report-uri.com` from the `Content-Security-Policy` line.
+
 ---
 
 ## For more technical help
