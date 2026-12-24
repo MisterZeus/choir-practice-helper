@@ -186,3 +186,68 @@ abbr[tabindex]:focus-visible {
     text-align: left;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
 }
+
+/* Dark mode, when the reader's device asks for it: the same paper and ink as greeky.org. */
+:root {
+    color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+    body {
+        color: #ececf0;
+        background: #141416;
+    }
+
+    a {
+        color: #7db8f5;
+    }
+
+    #audioStatus {
+        color: #a5a5ad;
+    }
+
+    select {
+        color: #ececf0;
+        background-color: #222226;
+        border: 1px solid #7a7a84;
+        border-radius: 3px;
+    }
+
+    input[type="range"] {
+        accent-color: #7db8f5;
+    }
+
+    /* The same buttons, slightly dimmer, with a softer shine along the top. */
+    button {
+        background-color: #e0a020;
+        box-shadow: inset 0 3px 2px rgba(255, 255, 255, 0.35),
+            inset 0 -3px 4px rgba(0, 0, 0, 0.3),
+            0 3px 4px rgba(0, 0, 0, 0.5);
+    }
+
+    button:hover {
+        box-shadow: inset 0 3px 2px rgba(255, 255, 255, 0.35),
+            inset 0 -3px 4px rgba(0, 0, 0, 0.3),
+            0 4px 6px rgba(0, 0, 0, 0.6);
+    }
+
+    button:active {
+        box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5);
+    }
+
+    button:disabled {
+        box-shadow: none;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    a:focus-visible,
+    abbr[tabindex]:focus-visible {
+        outline-color: #7db8f5;
+    }
+
+    .abbr-tip {
+        background: #3a3a42;
+    }
+}
