@@ -75,8 +75,12 @@ export function initAbbrTips({ focusable } = {}) {
   // Capture phase, so the pop-up works even where a widget handles the click.
   document.addEventListener('click', e => {
     const a = e.target.closest?.('abbr[title]');
-    if (a && pointer !== 'mouse' && a.title) toggle(a);
-    else if (!tip.contains(e.target)) hide();
+    if (a && pointer !== 'mouse' && a.title) {
+      // A label passes its click on to its control, which would close the
+      // pop-up at once (and flip a tick box). Reading a term shouldn't do that.
+      if (a.closest('label')) e.preventDefault();
+      toggle(a);
+    } else if (!tip.contains(e.target)) hide();
   }, true);
 
   document.addEventListener('keydown', e => {
